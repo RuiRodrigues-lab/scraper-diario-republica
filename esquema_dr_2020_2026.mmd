@@ -1,0 +1,177 @@
+%% Diagrama entidade-relação da base dr_2020_2026.sqlite (Mermaid, erDiagram).
+%% Corresponde ao esquema_dr_2020_2026.sql de 10 de Dezembro de 2026.
+%% Todas as linhas são chaves estrangeiras verificadas pela base.
+%% Abre-se no VS Code com uma extensão de Mermaid; a imagem está em esquema_dr_2020_2026.png.
+erDiagram
+  consultas ||--o{ consultas_actos : "devolve"
+  indice ||--o{ consultas_actos : "encontrado em"
+  indice ||--o| actos : "recolhido em"
+  indice ||--o{ tentativas : "tentado em"
+  actos ||--o| textos : "texto em"
+  actos ||--o| particoes : "atribuído a"
+  actos ||--o{ passagens : "segmentado em"
+  versoes_segmentador ||--o{ passagens : "gera"
+  versoes_segmentador ||--o{ amostras : "base de"
+  amostras ||--o{ amostras_passagens : "inclui"
+  passagens ||--o{ amostras_passagens : "sorteada em"
+  passagens ||--o{ previsoes : "prevista em"
+  modelos ||--|{ modelos_etiquetas : "prevê"
+  etiquetas ||--o{ modelos_etiquetas : "treinada em"
+  modelos_etiquetas ||--o{ previsoes : "previsões de"
+  valores_etiqueta ||--o{ previsoes : "valor de"
+  etiquetas ||--|{ valores_etiqueta : "admite"
+  passagens ||--o{ anotacoes : "anotada em"
+  anotadores ||--o{ anotacoes : "anota"
+  valores_etiqueta ||--o{ anotacoes : "valor de"
+  consultas {
+    INTEGER id_consulta PK
+    TEXT data_de
+    TEXT data_ate
+    INTEGER total_servidor
+    INTEGER resultados_recebidos
+    TEXT feita_em
+  }
+  consultas_actos {
+    INTEGER id_consulta PK, FK
+    INTEGER id_acto PK, FK
+  }
+  indice {
+    INTEGER id_acto PK
+    TEXT data_publicacao
+    TEXT tipo
+    TEXT numero
+    TEXT titulo
+    TEXT url_detalhe
+    INTEGER url_construido
+  }
+  actos {
+    INTEGER id_acto PK, FK
+    TEXT tipo
+    TEXT numero
+    TEXT titulo
+    TEXT sumario
+    TEXT emissor
+    TEXT emissor_acronimo
+    TEXT data_publicacao
+    TEXT publicacao
+    TEXT eli
+    TEXT url_detalhe
+    TEXT url_pdf
+    TEXT vigencia
+    INTEGER portal_ue
+    TEXT portal_ue_actos
+    INTEGER portal_modificacoes
+    INTEGER portal_consolidada
+    INTEGER portal_rectificacao
+    INTEGER palavras
+    TEXT estado
+    TEXT recolhido_em
+    TEXT bruto_caminho
+    TEXT bruto_hash
+  }
+  textos {
+    INTEGER id_acto PK, FK
+    TEXT texto
+    TEXT texto_html
+  }
+  tentativas {
+    INTEGER id_tentativa PK
+    INTEGER id_acto FK
+    TEXT inicio
+    REAL duracao_s
+    TEXT resultado
+    INTEGER codigo_http
+    TEXT erro
+  }
+  versoes_segmentador {
+    TEXT versao PK
+    TEXT descricao
+    TEXT criada_em
+    INTEGER em_uso "só uma com 1"
+  }
+  passagens {
+    INTEGER id_passagem PK "nunca reutilizado"
+    TEXT versao_segmentador FK
+    INTEGER id_acto FK
+    INTEGER ordem "única por versão e acto"
+    TEXT seccao
+    TEXT artigo
+    TEXT numero
+    TEXT epigrafe
+    TEXT anexo
+    TEXT texto
+    INTEGER palavras
+    TEXT texto_hash "SHA-256"
+    INTEGER tem_tabela
+    INTEGER sinal_alteracao
+    INTEGER sinal_ue
+  }
+  etiquetas {
+    TEXT etiqueta PK
+    TEXT versao PK
+    TEXT definicao
+  }
+  valores_etiqueta {
+    TEXT etiqueta PK, FK
+    TEXT versao PK, FK
+    TEXT valor PK
+    TEXT descricao
+  }
+  anotadores {
+    TEXT id_anotador PK
+    TEXT tipo
+    TEXT descricao
+    TEXT modelo
+    REAL temperatura
+    TEXT versao_prompt
+  }
+  anotacoes {
+    INTEGER id_anotacao PK
+    INTEGER id_passagem FK
+    TEXT id_anotador FK
+    TEXT etiqueta FK
+    TEXT versao_livro_codigos FK
+    TEXT valor FK
+    REAL confianca
+    TEXT justificacao
+    TEXT anotado_em
+  }
+  particoes {
+    INTEGER id_acto PK, FK
+    TEXT particao
+    INTEGER semente
+  }
+  amostras {
+    TEXT nome_amostra PK
+    TEXT versao_segmentador FK
+    INTEGER semente
+    TEXT descricao
+    TEXT sorteada_em
+  }
+  amostras_passagens {
+    TEXT nome_amostra PK, FK
+    INTEGER id_passagem PK, FK
+    TEXT versao_segmentador FK "a mesma da amostra e da passagem"
+    REAL probabilidade_inclusao
+  }
+  modelos {
+    TEXT modelo PK
+    TEXT versao PK
+    TEXT descricao
+    TEXT treinado_em
+  }
+  modelos_etiquetas {
+    TEXT modelo PK, FK
+    TEXT versao_modelo PK, FK
+    TEXT etiqueta PK, FK
+    TEXT versao_livro_codigos FK
+  }
+  previsoes {
+    TEXT modelo PK, FK
+    TEXT versao_modelo PK, FK
+    INTEGER id_passagem PK, FK
+    TEXT etiqueta PK, FK
+    TEXT versao_livro_codigos FK
+    TEXT previsao FK
+    REAL probabilidade
+  }

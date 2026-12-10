@@ -1,0 +1,192 @@
+<div align="center">
+
+# 📜 Scraper do Diário da República
+
+**Recolha dos actos da 1.ª série do Diário da República, de Janeiro de 2020 a Dezembro de 2026,<br/>
+para uma base SQLite pronta para análise e classificação de texto.**
+
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Playwright 1.65.3](https://img.shields.io/badge/Playwright-1.65.3-2EAD33)
+![Microsoft Edge](https://img.shields.io/badge/browser-Microsoft%20Edge-0078D7)
+![SQLite](https://img.shields.io/badge/SQLite-modo%20WAL-003B57?logo=sqlite&logoColor=white)
+![Estado](https://img.shields.io/badge/estado-recolha%20por%20fazer-orange)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-yellow)](LICENSE)
+
+</div>
+
+---
+
+## Sobre o projecto
+
+Projecto da cadeira de **Programação para Ciência de Dados** (MCDE, ESCE, Universidade Politécnica de Setúbal).
+
+O objectivo é reunir numa só base de dados todos os actos publicados na 1.ª série do Diário da República entre 1 de Janeiro de 2020 e 31 de Dezembro de 2026 (leis, decretos-lei, portarias, resoluções e outros), com o texto integral e os metadados do portal. A base serve depois para:
+
+- 📊 **análise**: visualizações e séries temporais em Python, com pandas;
+- 🔎 **consulta** directa no DBeaver;
+- 🏷️ **classificação de texto**: LLMs de fronteira anotam passagens dos actos e um classificador clássico aprende com essas anotações (destilação).
+
+## Como funciona
+
+```mermaid
+flowchart LR
+    portal["🌐 diariodarepublica.pt"]
+    indice["① índice<br/>pesquisa avançada,<br/>mês a mês"]
+    recolha["② recolha<br/>Playwright + Edge,<br/>uma página a cada 20 s"]
+    bruto["🗂️ bruto/AAAA/MM/id_acto.json<br/>respostas do portal<br/>sem alterações"]
+    base[("🗄️ dr_2020_2026.sqlite")]
+    seg["③ segmentação<br/>em passagens"]
+    modelos["④ anotação com LLMs<br/>e classificador clássico"]
+
+    portal -->|"resultados da pesquisa"| indice
+    portal -->|"página de cada acto"| recolha
+    indice -->|"lista de actos"| recolha
+    recolha --> bruto
+    recolha --> base
+    base -.-> seg -.-> modelos
+
+    classDef futuro stroke-dasharray: 5 5
+    class seg,modelos futuro
+```
+
+O portal [diariodarepublica.pt](https://diariodarepublica.pt) é uma aplicação OutSystems de página única: um pedido HTTP simples devolve só um esqueleto HTML, e o conteúdo só aparece depois de o JavaScript correr. Por isso, o scraper abre as páginas com o **Playwright** e o **Microsoft Edge** em modo headless e lê o JSON que a própria página carrega:
+
+| Resposta do portal | O que traz |
+|---|---|
+| `DataActionGetPesquisas` | resultados da pesquisa avançada (para o índice) |
+| `DataActionGetAllConteudoDetalheData` | texto, HTML formatado, ligação ao PDF e metadados do acto |
+| `ActionGetSchemaOrgGeneralInfo` | metadados ELI, entre eles os actos da UE associados |
+| `DataActionGetAllLeftMenuData` | indicadores do menu lateral: direito da UE, modificações, versão consolidada, rectificação |
+
+> [!NOTE]
+> O texto guardado é o que foi publicado no Diário nesse dia, e não a versão consolidada. Uma alteração posterior aparece como um acto novo, no ano em que foi publicada.
+
+## Estado do projecto
+
+- [x] Esquema da base: 18 tabelas, 16 índices, 4 vistas e 3 gatilhos
+- [x] Scraper escrito e testado sem pedidos ao portal, com respostas simuladas a partir da prova de conceito
+- [ ] Índice de Janeiro de 2020 a Dezembro de 2026
+- [ ] Piloto com alguns actos de cada ano
+- [ ] Recolha completa
+- [ ] Segmentação a partir da base
+- [ ] Anotação com LLMs e classificador clássico
+
+## Estrutura do repositório
+
+| Ficheiro | O que é |
+|---|---|
+| [`scraper_dr.py`](scraper_dr.py) | O scraper: índice, piloto, recolha e estado |
+| [`esquema_dr_2020_2026.sql`](esquema_dr_2020_2026.sql) | Esquema da base; cada campo está comentado no próprio ficheiro |
+| [`esquema_dr_2020_2026.mmd`](esquema_dr_2020_2026.mmd) · [`.png`](esquema_dr_2020_2026.png) | Diagrama entidade-relação, em Mermaid e em imagem |
+| [`segmentador.py`](segmentador.py) | Parte o texto de cada acto em passagens: preâmbulo, articulado, tabelas e anexos |
+| [`poc_scraper_dr.py`](poc_scraper_dr.py) | Scraper da prova de conceito, guardado só como referência |
+| [`inspecionar_portal.py`](inspecionar_portal.py) | Exploração inicial da estrutura do portal |
+| [`requirements.txt`](requirements.txt) | Dependências |
+| [`LICENSE`](LICENSE) | Licença MIT |
+
+## Instalação
+
+Requisitos: **Windows** com o Microsoft Edge e **Python 3.12**.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\activate
+```
+
+O Playwright usa o Edge já instalado no Windows (`channel="msedge"`), por isso não é preciso correr `playwright install`.
+
+## Utilização
+
+```powershell
+# ① Índice: pesquisa avançada da 1.ª série, um mês de cada vez
+python scraper_dr.py indice --de 2020-01 --ate 2026-12
+
+# Piloto: 3 actos de cada ano, para verificar os dados antes da recolha longa
+python scraper_dr.py piloto --por-ano 3
+
+# ② Recolha: todos os actos do índice que ainda não estão na base
+python scraper_dr.py recolha
+
+# Ponto da situação, sem pedidos ao portal
+python scraper_dr.py estado
+```
+
+Se a base não existir, é criada a partir do esquema.
+
+| Opção | Fase | Por omissão | Para que serve |
+|---|---|---|---|
+| `--base` | todas | `dr_2020_2026.sqlite` na pasta do script | ficheiro da base |
+| `--pausa` | todas | `20` | segundos de pausa entre páginas do portal |
+| `--de`, `--ate` | indice | `2020-01`, `2026-12` | primeiro e último mês, no formato AAAA-MM |
+| `--limite-resultados` | indice | `200` | acima disto, o intervalo pesquisado é partido ao meio |
+| `--maximo` | recolha | sem limite | número máximo de actos a abrir nesta execução |
+| `--por-ano` | piloto | `3` | actos de cada ano |
+
+<details>
+<summary><b>Pormenores da recolha</b></summary>
+
+- **Retomável.** Com Ctrl+C, a recolha pára, fecha o browser e mantém o que já gravou. Ao correr de novo, continua onde ficou: o que já está na base não volta a ser pedido.
+- **Ordem aleatória, mas fixa.** A ordem depende só do id do acto e de uma semente (SHA-256), por isso uma recolha interrompida tem actos de todos os anos.
+- **Meses por acabar ficam de fora.** Dezembro de 2026 só entra no índice a partir de 1 de Janeiro de 2027.
+- **Falhas.** Cada tentativa fica registada na tabela `tentativas`. Depois de uma falha, a espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos), e a recolha pára ao fim de 10 falhas seguidas. Um acto com 3 tentativas falhadas fica de lado e aparece no `estado`.
+- **Browser reiniciado** a cada 500 actos.
+- **Estatísticas.** No fim de cada fase corre-se `ANALYZE`, para o SQLite escolher bem como fazer as consultas.
+- **Tempo.** Na prova de conceito, cada acto demorou em média 1,1 s a carregar; com a pausa de 20 s, são cerca de 21 s por acto. A recolha completa leva vários dias seguidos.
+
+</details>
+
+## A base de dados
+
+![Diagrama entidade-relação da base](esquema_dr_2020_2026.png)
+
+A base tem três camadas:
+
+| Camada | Tabelas |
+|---|---|
+| **1. Recolha**: o que veio do portal | `consultas`, `indice`, `consultas_actos`, `actos`, `textos`, `tentativas` |
+| **2. Segmentação**: calculada por nós | `versoes_segmentador`, `passagens` |
+| **3. Anotação e modelos** | `etiquetas`, `valores_etiqueta`, `anotadores`, `anotacoes`, `particoes`, `amostras`, `amostras_passagens`, `modelos`, `modelos_etiquetas`, `previsoes` |
+
+E quatro vistas: `v_actos_por_recolher` (a lista de trabalho do scraper), `v_passagens_em_uso`, `v_anotacoes_em_uso` e `v_anotacoes_por_rever`.
+
+**Garantias**
+
+- 🧾 **Rastreabilidade.** Cada acto aponta para o ficheiro em bruto de onde veio (`bruto/AAAA/MM/<id_acto>.json`), com o SHA-256 dos seus bytes. Para extrair outro campo mais tarde, não é preciso voltar ao portal.
+- 🔒 **Imutabilidade.** Os actos, os textos e as passagens não se alteram depois de gravados (gatilhos `actos_imutaveis`, `textos_imutaveis` e `passagens_imutaveis`). Uma versão nova do segmentador grava passagens novas, e cada anotação continua ligada ao texto exacto sobre o qual foi feita.
+- 🔗 **Integridade.** Todas as ligações entre tabelas são chaves estrangeiras verificadas pela base. Só funcionam com `PRAGMA foreign_keys = ON`, que vale por ligação: o scraper activa-o sempre que abre a base.
+- 👀 **Consulta durante a recolha.** A base está em modo WAL, por isso pode estar aberta no DBeaver enquanto o scraper escreve.
+
+**Convenções**: datas como `AAAA-MM-DD`; datas com hora como `AAAA-MM-DD HH:MM:SS`, em hora local; verdadeiro/falso como `0`/`1`; um campo vazio no portal grava-se como `NULL`.
+
+Exemplo de consulta, no DBeaver ou com `pandas.read_sql`:
+
+```sql
+-- Actos recolhidos por ano e por tipo
+SELECT substr(data_publicacao, 1, 4) AS ano, tipo, count(*) AS actos
+FROM actos
+GROUP BY ano, tipo
+ORDER BY ano, actos DESC;
+```
+
+> [!IMPORTANT]
+> A base e a pasta `bruto/` não estão no repositório, porque vão ter vários GB. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada.
+
+## Boa conduta com o portal
+
+- ⏱️ Uma página a cada **20 s**, e 20 s também entre os passos de cada pesquisa. É uma precaução: na prova de conceito, o portal não bloqueou a recolha.
+- 🪪 O scraper identifica-se com um User-Agent de investigação académica, com contacto.
+- 💾 As respostas ficam guardadas em bruto, para não ser preciso pedir o mesmo acto duas vezes.
+- Projecto académico, sem ligação à Imprensa Nacional-Casa da Moeda (INCM), que publica o Diário da República.
+
+## Licença
+
+O código deste repositório está sob a [licença MIT](LICENSE). Os textos dos actos recolhidos vêm do Diário da República e não estão abrangidos por esta licença.
+
+---
+
+<div align="center">
+
+**Rui Rodrigues** · Programação para Ciência de Dados · MCDE · ESCE, Universidade Politécnica de Setúbal
+
+</div>

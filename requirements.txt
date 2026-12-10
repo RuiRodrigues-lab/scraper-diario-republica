@@ -1,0 +1,8 @@
+# Dependências da prova de conceito do scraper (Python 3.12).
+# Para recriar o ambiente nesta pasta:
+#   python -m venv .venv
+#   .venv\Scripts\pip install -r requirements.txt
+# O Playwright usa o Microsoft Edge já instalado no Windows (channel="msedge"),
+# por isso não é preciso correr «playwright install».
+beautifulsoup4==4.15.0
+playwright==1.65.3

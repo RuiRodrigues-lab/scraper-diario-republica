@@ -1,0 +1,1086 @@
+"""
+Recolha da 1.ª série do Diário da República, de Janeiro de 2020 a Dezembro de 2026.
+
+O programa pesquisa no portal diariodarepublica.pt os actos publicados na 1.ª série, abre a
+página de cada um e grava-os na base SQLite dr_2020_2026.sqlite (esquema em
+esquema_dr_2020_2026.sql). As respostas do portal ficam também guardadas sem alterações em
+bruto/AAAA/MM/<id_acto>.json, na pasta da base: para extrair outro campo mais tarde não é
+preciso voltar ao portal.
+
+O portal é uma aplicação de página única: o conteúdo só aparece depois de o JavaScript correr.
+Por isso o programa usa o Playwright com o Microsoft Edge em modo headless e lê o JSON que a
+própria página carrega.
+
+Fases (o primeiro argumento escolhe a fase):
+  indice   Pesquisa avançada da 1.ª série, um mês de cada vez. A página mostra no máximo 200
+           resultados: se o servidor indicar mais, o intervalo é partido ao meio. Grava as
+           tabelas consultas, indice e consultas_actos, um mês de cada vez, numa só transacção.
+           Os meses já pesquisados e os que ainda não acabaram ficam de fora.
+  recolha  Abre cada acto do índice que ainda não está na tabela actos (vista
+           v_actos_por_recolher) e grava o ficheiro em bruto e as linhas de actos, textos e
+           tentativas. A ordem é aleatória, mas fixa: depende só do id do acto e da semente,
+           por isso uma recolha interrompida a meio tem actos de todos os anos. Pode ser
+           retomada: o que já foi gravado não volta a ser pedido.
+  piloto   Igual à recolha, mas só com alguns actos de cada ano.
+  estado   Mostra o ponto da situação, sem fazer pedidos ao portal.
+
+Ritmo: uma pausa de 20 s entre páginas e entre os passos de cada pesquisa. É uma precaução
+decidida pelo Rui; na prova de conceito o portal não bloqueou a recolha.
+
+Falhas: cada tentativa de abrir um acto fica na tabela tentativas. Depois de uma falha, a
+espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos), e a execução pára ao fim de
+10 falhas seguidas. Um acto que falhou 3 vezes fica de lado e aparece no estado.
+No fim de cada fase corre-se ANALYZE, para o SQLite escolher bem como fazer as consultas.
+
+Uso (com o ambiente virtual desta pasta):
+    python scraper_dr.py indice --de 2020-01 --ate 2026-12
+    python scraper_dr.py piloto --por-ano 3
+    python scraper_dr.py recolha
+    python scraper_dr.py recolha --maximo 500
+    python scraper_dr.py estado
+"""
+
+import argparse
+import calendar
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import time
+import unicodedata
+from collections import Counter
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+URL_BASE = "https://diariodarepublica.pt"
+USER_AGENT = "ESCE-IPS-Academic-Research/1.0 (130322017@estudantes.ips.pt)"
+PASTA = Path(__file__).parent
+BASE_POR_OMISSAO = PASTA / "dr_2020_2026.sqlite"
+ESQUEMA = PASTA / "esquema_dr_2020_2026.sql"
+TABELAS_NECESSARIAS = ("consultas", "indice", "consultas_actos", "actos", "textos", "tentativas")
+
+# Índice
+RESULTADOS_POR_PAGINA = 200
+MAX_MESES_FALHADOS_SEGUIDOS = 3
+PALAVRAS_LIGACAO = {"do", "da", "de", "dos", "das"}
+
+# Recolha
+PAUSA_ENTRE_PAGINAS_S = 20.0  # precaução decidida pelo Rui, não uma resposta a um bloqueio do portal
+PRAZO_RESPOSTAS_S = 15.0
+RESPOSTAS_NECESSARIAS = (
+    "DataActionGetAllConteudoDetalheData",  # texto, HTML formatado, ligação ao PDF e metadados do acto
+    "ActionGetSchemaOrgGeneralInfo",        # metadados ELI, entre eles os actos da UE associados
+    "DataActionGetAllLeftMenuData",         # indicadores do menu lateral (UE, modificações, ...)
+)
+SEMENTE_ORDEM = 42
+MAX_TENTATIVAS_POR_ACTO = 3
+ESPERAS_APOS_FALHA_MIN = (1, 5, 15, 60)
+MAX_FALHAS_SEGUIDAS = 10
+REINICIAR_BROWSER_A_CADA = 500
+RESULTADOS_COM_ACTO = ("com_texto", "sem_texto")
+
+
+# ---------------------------------------------------------------------------
+# Base de dados
+# ---------------------------------------------------------------------------
+
+def agora_texto() -> str:
+    """Devolve a data e a hora actuais no formato da base (AAAA-MM-DD HH:MM:SS, hora local)."""
+    return datetime.now().isoformat(sep=" ", timespec="seconds")
+
+
+def abrir_base(caminho: Path) -> sqlite3.Connection:
+    """
+    Abre a base de dados e activa as chaves estrangeiras.
+
+    Se o ficheiro não existir, cria a base a partir do esquema_dr_2020_2026.sql.
+
+    Parâmetros:
+        caminho: ficheiro da base SQLite.
+
+    Retorno:
+        Ligação à base, com PRAGMA foreign_keys = ON.
+    """
+    nova = not caminho.exists()
+    ligacao = sqlite3.connect(caminho, timeout=30)
+    if nova:
+        ligacao.executescript(ESQUEMA.read_text(encoding="utf-8"))
+        print(f"Base nova criada a partir do esquema: {caminho}", flush=True)
+    ligacao.execute("PRAGMA foreign_keys = ON")
+    existentes = {linha[0] for linha in ligacao.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    em_falta = [tabela for tabela in TABELAS_NECESSARIAS if tabela not in existentes]
+    if em_falta:
+        ligacao.close()
+        raise SystemExit(f"A base {caminho} não tem as tabelas {', '.join(em_falta)}: não é a base do esquema.")
+    return ligacao
+
+
+def actualizar_estatisticas(ligacao: sqlite3.Connection) -> None:
+    """Corre ANALYZE, para o SQLite escolher bem como fazer as consultas depois de muitas inserções."""
+    ligacao.execute("ANALYZE")
+    ligacao.commit()
+
+
+def texto_ou_nulo(valor):
+    """
+    Converte um campo curto do portal para gravar na base.
+
+    Parâmetros:
+        valor: valor do portal (texto, número ou None).
+
+    Retorno:
+        O texto sem espaços nas pontas, ou None se estiver vazio.
+    """
+    if valor is None:
+        return None
+    texto = str(valor).strip()
+    return texto or None
+
+
+def validar_data(valor) -> str:
+    """
+    Confirma que um valor é uma data no formato AAAA-MM-DD.
+
+    Parâmetros:
+        valor: data vinda do portal.
+
+    Retorno:
+        A própria data, como texto.
+
+    Levanta ValueError se o valor não for uma data válida nesse formato.
+    """
+    texto = texto_ou_nulo(valor) or ""
+    try:
+        valida = date.fromisoformat(texto).isoformat() == texto
+    except ValueError:
+        valida = False
+    if not valida:
+        raise ValueError(f"data de publicação inválida: {valor!r}")
+    return texto
+
+
+# ---------------------------------------------------------------------------
+# Fase do índice
+# ---------------------------------------------------------------------------
+
+def mes_valido(texto: str) -> str:
+    """
+    Valida um mês escrito como AAAA-MM (usado pelos argumentos --de e --ate).
+
+    Parâmetros:
+        texto: mês escrito pelo utilizador.
+
+    Retorno:
+        O próprio texto, se for válido.
+    """
+    try:
+        datetime.strptime(texto, "%Y-%m")
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"mês inválido: {texto!r} (formato AAAA-MM)")
+    return texto
+
+
+def meses_do_periodo(de: str, ate: str) -> list:
+    """
+    Lista os meses entre dois meses, inclusive.
+
+    Parâmetros:
+        de, ate: meses no formato AAAA-MM.
+
+    Retorno:
+        Lista de tuplos (primeiro dia, último dia), com as datas no formato AAAA-MM-DD.
+    """
+    ano, mes = int(de[:4]), int(de[5:7])
+    fim = (int(ate[:4]), int(ate[5:7]))
+    meses = []
+    while (ano, mes) <= fim:
+        ultimo_dia = calendar.monthrange(ano, mes)[1]
+        meses.append((f"{ano}-{mes:02d}-01", f"{ano}-{mes:02d}-{ultimo_dia:02d}"))
+        if mes == 12:
+            ano, mes = ano + 1, 1
+        else:
+            mes += 1
+    return meses
+
+
+def mes_ja_pesquisado(ligacao: sqlite3.Connection, data_de: str, data_ate: str) -> bool:
+    """
+    Diz se um mês já foi pesquisado.
+
+    Cada mês é gravado numa só transacção, com a consulta do mês inteiro: se essa consulta
+    existe, o mês ficou gravado por completo.
+
+    Parâmetros:
+        ligacao: ligação à base.
+        data_de, data_ate: primeiro e último dia do mês (AAAA-MM-DD).
+
+    Retorno:
+        True se o mês já está na tabela consultas.
+    """
+    linha = ligacao.execute(
+        "SELECT 1 FROM consultas WHERE data_de = ? AND data_ate = ? LIMIT 1", (data_de, data_ate)
+    ).fetchone()
+    return linha is not None
+
+
+def meses_por_pesquisar(ligacao: sqlite3.Connection, de: str, ate: str, hoje: date) -> list:
+    """
+    Escolhe os meses do período que ainda falta pesquisar.
+
+    Ficam de fora os meses já pesquisados e os que ainda não acabaram (o índice de um mês
+    incompleto ficaria incompleto e o mês não voltaria a ser pesquisado).
+
+    Parâmetros:
+        ligacao: ligação à base.
+        de, ate: meses no formato AAAA-MM.
+        hoje: data de hoje.
+
+    Retorno:
+        Lista de tuplos (primeiro dia, último dia).
+    """
+    pendentes = []
+    for data_de, data_ate in meses_do_periodo(de, ate):
+        if date.fromisoformat(data_ate) >= hoje:
+            print(f"{data_de[:7]}: o mês ainda não acabou; fica para depois.", flush=True)
+        elif not mes_ja_pesquisado(ligacao, data_de, data_ate):
+            pendentes.append((data_de, data_ate))
+    return pendentes
+
+
+def pesquisar_intervalo(page, data_de: str, data_ate: str, pausa: float) -> tuple:
+    """
+    Faz uma pesquisa avançada na 1.ª série entre duas datas, com 200 resultados por página.
+
+    Parâmetros:
+        page: página do Playwright.
+        data_de, data_ate: datas no formato AAAA-MM-DD (inclusivas).
+        pausa: segundos de espera entre o formulário, a pesquisa e a mudança de página.
+
+    Retorno:
+        Tuplo (total indicado pelo servidor ou None, resultados do servidor por id,
+        ligações /dr/detalhe/ encontradas na página).
+    """
+    respostas = []
+
+    def guardar_resposta(resposta):
+        """Guarda o JSON das respostas da pesquisa (chamada pelo Playwright a cada resposta)."""
+        if "DataActionGetPesquisas" in resposta.url:
+            try:
+                respostas.append(json.loads(resposta.text()))
+            except Exception:
+                pass
+
+    page.on("response", guardar_resposta)
+    try:
+        page.goto(f"{URL_BASE}/dr/pesquisa-avancada", wait_until="networkidle", timeout=45000)
+        time.sleep(pausa)
+        page.locator("#CheckboxAtos9").check()
+        page.wait_for_timeout(800)
+        campos_data = page.locator("input[placeholder='AAAA-MM-DD']:visible")
+        campos_data.nth(0).fill(data_de)
+        campos_data.nth(0).press("Enter")
+        campos_data.nth(1).fill(data_ate)
+        campos_data.nth(1).press("Enter")
+        page.wait_for_timeout(300)
+        page.locator("#Pesquisar").click()
+        page.wait_for_url("**/dr/pesquisa*", timeout=30000)
+        page.wait_for_timeout(2000)
+
+        # Pôr o maior número de resultados por página que o selector oferecer (até 200). O portal
+        # só mostra as opções que fazem sentido para o número de resultados, e pode nem mostrar o
+        # selector; nesse caso valem as respostas da pesquisa inicial.
+        opcoes = [texto.strip() for texto in page.locator("#Dropdown2 option").all_inner_texts()]
+        tamanhos = [int(texto) for texto in opcoes if texto.isdigit() and int(texto) <= RESULTADOS_POR_PAGINA]
+        if tamanhos and max(tamanhos) > min(tamanhos):
+            primeira_nova = len(respostas)
+            time.sleep(pausa)
+            page.locator("#Dropdown2").select_option(label=str(max(tamanhos)))
+            page.wait_for_timeout(2500)
+            if len(respostas) > primeira_nova:
+                respostas = respostas[primeira_nova:]
+
+        ligacoes = page.eval_on_selector_all(
+            "a[href*='/dr/detalhe/']",
+            "els => els.map(e => ({text: (e.innerText||'').trim(), href: e.getAttribute('href')}))",
+        )
+    finally:
+        page.remove_listener("response", guardar_resposta)
+
+    total = None
+    resultados = {}
+    for resposta in respostas:
+        resultado_texto = resposta.get("data", {}).get("Resultado", "")
+        if not resultado_texto:
+            continue
+        resultado = json.loads(resultado_texto)
+        total = resultado.get("hits", {}).get("total", {}).get("value", total)
+        for hit in resultado.get("hits", {}).get("hits", []):
+            fonte = hit.get("_source", {})
+            if fonte.get("id"):
+                resultados[str(fonte.get("dbId") or fonte.get("id").split("_")[0])] = fonte
+    return total, resultados, ligacoes
+
+
+def pesquisar_com_particao(page, data_de: str, data_ate: str, limite: int, pausa: float, consultas: list) -> None:
+    """
+    Pesquisa um intervalo de datas e parte-o ao meio enquanto o servidor indicar mais
+    resultados do que o limite, ou mais do que os que chegaram à página.
+
+    Parâmetros:
+        page: página do Playwright.
+        data_de, data_ate: datas AAAA-MM-DD (inclusivas).
+        limite: número máximo de resultados aceite numa só consulta.
+        pausa: segundos de espera entre consultas.
+        consultas: lista onde se junta cada consulta feita, com os seus resultados
+            (modificada no lugar).
+    """
+    feita_em = agora_texto()
+    total, resultados, ligacoes = pesquisar_intervalo(page, data_de, data_ate, pausa)
+    consultas.append({
+        "data_de": data_de,
+        "data_ate": data_ate,
+        "total_servidor": total,
+        "resultados": resultados,
+        "ligacoes": ligacoes,
+        "feita_em": feita_em,
+    })
+    print(f"  consulta {data_de} a {data_ate}: {total} no servidor, {len(resultados)} recebidos", flush=True)
+    time.sleep(pausa)
+
+    inicio, fim = date.fromisoformat(data_de), date.fromisoformat(data_ate)
+    incompleto = total is not None and (total > limite or total > len(resultados))
+    if incompleto and inicio < fim:
+        meio = inicio + (fim - inicio) // 2
+        pesquisar_com_particao(page, data_de, meio.isoformat(), limite, pausa, consultas)
+        pesquisar_com_particao(page, (meio + timedelta(days=1)).isoformat(), data_ate, limite, pausa, consultas)
+    elif incompleto:
+        print(f"  AVISO: {data_de} tem {total} actos e só chegaram {len(resultados)}", flush=True)
+
+
+def id_do_endereco(href: str) -> str:
+    """Devolve o id do acto, que é o número no fim do endereço de detalhe (ex. .../231-a-2026-1201465456)."""
+    return href.rstrip("/").split("-")[-1]
+
+
+def criar_slug(texto: str) -> str:
+    """Converte um texto em segmento de endereço: sem acentos, minúsculas, sem «do», «da», etc."""
+    sem_acentos = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii").lower()
+    partes = [parte for parte in re.split(r"[^a-z0-9]+", sem_acentos) if parte and parte not in PALAVRAS_LIGACAO]
+    return "-".join(partes)
+
+
+def construir_href(fonte: dict, id_texto: str) -> str:
+    """
+    Constrói o endereço de detalhe de um acto a partir dos metadados do servidor.
+
+    O portal resolve a página pelo id no fim do endereço (ex. /dr/detalhe/decreto-lei/133-2006-537244).
+
+    Parâmetros:
+        fonte: resultado do servidor para o acto.
+        id_texto: id do acto.
+
+    Retorno:
+        Endereço relativo da página de detalhe.
+    """
+    numero = criar_slug(fonte.get("numero") or "")
+    tipo = criar_slug(fonte.get("tipo") or "") or "diploma"
+    return f"/dr/detalhe/{tipo}/{numero + '-' if numero else ''}{id_texto}"
+
+
+def compilar_indice(consultas: list) -> tuple:
+    """
+    Junta os resultados das consultas de um mês nas linhas da tabela indice.
+
+    Só se aceitam ligações da página cujo id vem nos resultados do servidor. Os resultados
+    sem ligação na página recebem um endereço construído a partir dos metadados.
+
+    Parâmetros:
+        consultas: consultas feitas para o mês, com resultados e ligações.
+
+    Retorno:
+        Tuplo (linhas para a tabela indice, número de ligações da página ignoradas).
+    """
+    fontes = {}
+    for consulta in consultas:
+        for id_texto, fonte in consulta["resultados"].items():
+            if id_texto not in fontes:
+                fontes[id_texto] = fonte
+
+    ligacoes_aceites = {}
+    ignoradas = set()
+    for consulta in consultas:
+        for ligacao in consulta["ligacoes"]:
+            href = ligacao.get("href") or ""
+            id_texto = id_do_endereco(href)
+            if id_texto in fontes:
+                if id_texto not in ligacoes_aceites:
+                    ligacoes_aceites[id_texto] = ligacao
+            elif href:
+                ignoradas.add(href)
+
+    linhas = []
+    for id_texto, fonte in fontes.items():
+        ligacao = ligacoes_aceites.get(id_texto)
+        if ligacao is not None:
+            href, titulo, construido = ligacao["href"], ligacao.get("text"), 0
+        else:
+            href, titulo, construido = construir_href(fonte, id_texto), fonte.get("title"), 1
+        linhas.append({
+            "id_acto": int(id_texto),
+            "data_publicacao": validar_data(fonte.get("dataPublicacao")),
+            "tipo": texto_ou_nulo(fonte.get("tipo")),
+            "numero": texto_ou_nulo(fonte.get("numero")),
+            "titulo": texto_ou_nulo(titulo),
+            "url_detalhe": href if href.startswith("http") else URL_BASE + href,
+            "url_construido": construido,
+        })
+    return linhas, len(ignoradas)
+
+
+def gravar_mes(ligacao: sqlite3.Connection, consultas: list, linhas_indice: list) -> None:
+    """
+    Grava as consultas e o índice de um mês numa só transacção.
+
+    Um acto que já esteja no índice mantém a linha que tem; a consulta nova fica ligada a
+    ele em consultas_actos.
+
+    Parâmetros:
+        ligacao: ligação à base.
+        consultas: consultas feitas para o mês.
+        linhas_indice: linhas para a tabela indice (de compilar_indice).
+    """
+    with ligacao:
+        for linha in linhas_indice:
+            ligacao.execute(
+                """INSERT INTO indice (id_acto, data_publicacao, tipo, numero, titulo, url_detalhe, url_construido)
+                   VALUES (:id_acto, :data_publicacao, :tipo, :numero, :titulo, :url_detalhe, :url_construido)
+                   ON CONFLICT (id_acto) DO NOTHING""",
+                linha,
+            )
+        for consulta in consultas:
+            cursor = ligacao.execute(
+                """INSERT INTO consultas (data_de, data_ate, total_servidor, resultados_recebidos, feita_em)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (consulta["data_de"], consulta["data_ate"], consulta["total_servidor"],
+                 len(consulta["resultados"]), consulta["feita_em"]),
+            )
+            for id_texto in consulta["resultados"]:
+                ligacao.execute(
+                    "INSERT INTO consultas_actos (id_consulta, id_acto) VALUES (?, ?)",
+                    (cursor.lastrowid, int(id_texto)),
+                )
+
+
+def indexar_mes(page, ligacao: sqlite3.Connection, data_de: str, data_ate: str, limite: int, pausa: float) -> int:
+    """
+    Pesquisa um mês no portal e grava o seu índice.
+
+    Parâmetros:
+        page: página do Playwright.
+        ligacao: ligação à base.
+        data_de, data_ate: primeiro e último dia do mês.
+        limite: número máximo de resultados aceite numa só consulta.
+        pausa: segundos de espera entre consultas.
+
+    Retorno:
+        Número de actos gravados no índice do mês.
+
+    Levanta ValueError se o servidor não devolver resultados nem total para o mês, ou se um
+    resultado tiver uma data inválida; nesse caso nada do mês é gravado.
+    """
+    print(f"Índice {data_de[:7]}:", flush=True)
+    consultas = []
+    pesquisar_com_particao(page, data_de, data_ate, limite, pausa, consultas)
+    if consultas[0]["total_servidor"] is None and not consultas[0]["resultados"]:
+        raise ValueError("o servidor não devolveu resultados nem total para o mês")
+    linhas, ignoradas = compilar_indice(consultas)
+    gravar_mes(ligacao, consultas, linhas)
+    construidos = sum(linha["url_construido"] for linha in linhas)
+    print(
+        f"  {len(linhas)} actos no índice, {construidos} com endereço construído. "
+        f"Ligações da página ignoradas por não serem resultados da pesquisa: {ignoradas}.",
+        flush=True,
+    )
+    return len(linhas)
+
+
+# ---------------------------------------------------------------------------
+# Fase da recolha
+# ---------------------------------------------------------------------------
+
+def chave_aleatoria(item: dict) -> str:
+    """
+    Devolve a chave que ordena os actos de forma aleatória, mas sempre igual.
+
+    A chave é o SHA-256 da semente com o id do acto: a ordem não depende do dia nem de
+    quantos actos faltam recolher.
+
+    Parâmetros:
+        item: acto por recolher, com o campo id_acto.
+
+    Retorno:
+        Texto que serve de chave de ordenação.
+    """
+    return hashlib.sha256(f"{SEMENTE_ORDEM}-{item['id_acto']}".encode("utf-8")).hexdigest()
+
+
+def listar_por_recolher(ligacao: sqlite3.Connection) -> list:
+    """
+    Lista os actos do índice que ainda faltam recolher, pela ordem aleatória fixa.
+
+    Ficam de fora os actos que já falharam MAX_TENTATIVAS_POR_ACTO vezes.
+
+    Parâmetros:
+        ligacao: ligação à base.
+
+    Retorno:
+        Lista de dicionários com id_acto, data_publicacao, tipo e url_detalhe.
+    """
+    linhas = ligacao.execute(
+        """SELECT id_acto, data_publicacao, tipo, url_detalhe
+           FROM v_actos_por_recolher
+           WHERE tentativas_falhadas < ?""",
+        (MAX_TENTATIVAS_POR_ACTO,),
+    ).fetchall()
+    lista = [
+        {"id_acto": id_acto, "data_publicacao": data_publicacao, "tipo": tipo, "url_detalhe": url_detalhe}
+        for id_acto, data_publicacao, tipo, url_detalhe in linhas
+    ]
+    lista.sort(key=chave_aleatoria)
+    return lista
+
+
+def escolher_piloto(lista: list, por_ano: int) -> list:
+    """
+    Escolhe os primeiros actos de cada ano, pela ordem da lista.
+
+    Parâmetros:
+        lista: actos por recolher, já pela ordem aleatória fixa.
+        por_ano: número de actos de cada ano.
+
+    Retorno:
+        Lista com até por_ano actos de cada ano.
+    """
+    escolhidos = []
+    contagem = Counter()
+    for item in lista:
+        ano = item["data_publicacao"][:4]
+        if contagem[ano] < por_ano:
+            escolhidos.append(item)
+            contagem[ano] += 1
+    print("Piloto: " + ", ".join(f"{ano}: {quantidade}" for ano, quantidade in sorted(contagem.items())), flush=True)
+    return escolhidos
+
+
+def abrir_browser(playwright) -> tuple:
+    """
+    Abre o Microsoft Edge em modo headless, com o identificador do projecto.
+
+    Parâmetros:
+        playwright: objecto devolvido por sync_playwright().
+
+    Retorno:
+        Tuplo (browser, página).
+    """
+    browser = playwright.chromium.launch(channel="msedge", headless=True)
+    page = browser.new_context(user_agent=USER_AGENT).new_page()
+    return browser, page
+
+
+def tem_respostas_necessarias(respostas: list) -> bool:
+    """Diz se já chegaram as três respostas de que a recolha precisa."""
+    for chave in RESPOSTAS_NECESSARIAS:
+        if not any(chave in resposta["url"] for resposta in respostas):
+            return False
+    return True
+
+
+def capturar_acto(page, url_detalhe: str) -> dict:
+    """
+    Abre a página de um acto e guarda as respostas JSON que a página carrega.
+
+    Espera até chegarem as três respostas necessárias, no máximo PRAZO_RESPOSTAS_S segundos.
+
+    Parâmetros:
+        page: página do Playwright.
+        url_detalhe: endereço completo da página do acto.
+
+    Retorno:
+        Dicionário com estado_http_pagina (código HTTP da página, ou None), respostas
+        (lista de dicionários com url, estado_http e corpo, este exactamente como chegou)
+        e duracao_s (segundos até à última resposta esperada, sem a pausa entre páginas).
+
+    Levanta as excepções do Playwright (por exemplo, tempo esgotado ao abrir a página).
+    """
+    respostas = []
+
+    def guardar_resposta(resposta):
+        """Guarda url, código HTTP e corpo das respostas de dados (chamada pelo Playwright a cada resposta)."""
+        if "/screenservices/" not in resposta.url:
+            return
+        try:
+            corpo = resposta.text()
+        except Exception:
+            corpo = None
+        respostas.append({"url": resposta.url, "estado_http": resposta.status, "corpo": corpo})
+
+    inicio = time.perf_counter()
+    page.on("response", guardar_resposta)
+    try:
+        resposta_pagina = page.goto(url_detalhe, wait_until="domcontentloaded", timeout=45000)
+        prazo = time.perf_counter() + PRAZO_RESPOSTAS_S
+        while not tem_respostas_necessarias(respostas) and time.perf_counter() < prazo:
+            page.wait_for_timeout(150)
+        duracao = time.perf_counter() - inicio
+        page.wait_for_timeout(500)  # margem para as outras respostas da página
+    finally:
+        page.remove_listener("response", guardar_resposta)
+    return {
+        "estado_http_pagina": resposta_pagina.status if resposta_pagina is not None else None,
+        "respostas": respostas,
+        "duracao_s": round(duracao, 3),
+    }
+
+
+def escolher_resposta(respostas: list, chave: str):
+    """
+    Escolhe a resposta de uma acção do portal: a primeira com HTTP 200, ou a primeira que houver.
+
+    Parâmetros:
+        respostas: respostas capturadas na página.
+        chave: nome da acção (ex. DataActionGetAllConteudoDetalheData).
+
+    Retorno:
+        A resposta escolhida, ou None se a acção não respondeu.
+    """
+    candidatas = [resposta for resposta in respostas if chave in resposta["url"]]
+    for resposta in candidatas:
+        if resposta["estado_http"] == 200:
+            return resposta
+    return candidatas[0] if candidatas else None
+
+
+def classificar_captura(captura: dict, id_acto: int) -> dict:
+    """
+    Decide o resultado de uma tentativa a partir das respostas capturadas.
+
+    Resultados: com_texto, sem_texto, sem_dados (falta uma resposta necessária, não é JSON,
+    ou é de outro acto) e erro_http (a página ou uma resposta necessária deu erro HTTP).
+
+    Parâmetros:
+        captura: resultado de capturar_acto.
+        id_acto: id do acto pedido.
+
+    Retorno:
+        Dicionário com resultado, codigo_http, erro e dados (o campo data de cada resposta
+        necessária, só quando o resultado é com_texto ou sem_texto).
+    """
+    estado_pagina = captura["estado_http_pagina"]
+    if estado_pagina is not None and estado_pagina >= 400:
+        return {"resultado": "erro_http", "codigo_http": estado_pagina, "erro": "página do acto", "dados": None}
+
+    dados = {}
+    em_falta = []
+    for chave in RESPOSTAS_NECESSARIAS:
+        resposta = escolher_resposta(captura["respostas"], chave)
+        if resposta is None:
+            em_falta.append(chave)
+            continue
+        if resposta["estado_http"] >= 400:
+            return {"resultado": "erro_http", "codigo_http": resposta["estado_http"], "erro": chave, "dados": None}
+        try:
+            dados[chave] = json.loads(resposta["corpo"]).get("data") or {}
+        except (TypeError, ValueError, AttributeError):
+            em_falta.append(chave)
+    if em_falta:
+        return {"resultado": "sem_dados", "codigo_http": None,
+                "erro": "sem resposta válida de " + ", ".join(em_falta), "dados": None}
+
+    conteudo = dados["DataActionGetAllConteudoDetalheData"].get("DetalheConteudo") or {}
+    if str(conteudo.get("Id") or "") != str(id_acto):
+        return {"resultado": "sem_dados", "codigo_http": None,
+                "erro": f"a página devolveu o acto {conteudo.get('Id')!r} em vez de {id_acto}", "dados": None}
+    resultado = "com_texto" if (conteudo.get("Texto") or "").strip() else "sem_texto"
+    return {"resultado": resultado, "codigo_http": None, "erro": None, "dados": dados}
+
+
+def extrair_linha_acto(item: dict, dados: dict, recolhido_em: str, resultado: str) -> tuple:
+    """
+    Extrai das respostas do portal os campos da tabela actos e da tabela textos.
+
+    Parâmetros:
+        item: acto por recolher (id_acto, tipo do índice, url_detalhe).
+        dados: campo data de cada resposta necessária (de classificar_captura).
+        recolhido_em: quando a página foi lida (AAAA-MM-DD HH:MM:SS).
+        resultado: com_texto ou sem_texto.
+
+    Retorno:
+        Tuplo (linha da tabela actos sem os campos bruto_*, texto simples, texto em HTML).
+
+    Levanta ValueError se o acto não tiver tipo, nem na página nem no índice, ou se a data
+    de publicação for inválida.
+    """
+    conteudo = dados["DataActionGetAllConteudoDetalheData"].get("DetalheConteudo") or {}
+    schema = dados["ActionGetSchemaOrgGeneralInfo"]
+    menu = dados["DataActionGetAllLeftMenuData"]
+    tipo = texto_ou_nulo(conteudo.get("TipoDiploma")) or texto_ou_nulo(item.get("tipo"))
+    if tipo is None:
+        raise ValueError("o acto não tem tipo, nem na página nem no índice")
+    texto = conteudo.get("Texto") or None
+    texto_html = conteudo.get("TextoFormatado") or None
+    linha = {
+        "id_acto": item["id_acto"],
+        "tipo": tipo,
+        "numero": texto_ou_nulo(conteudo.get("Numero")),
+        "titulo": texto_ou_nulo(conteudo.get("Titulo")),
+        "sumario": texto_ou_nulo(conteudo.get("Sumario")),
+        "emissor": texto_ou_nulo(conteudo.get("Emissor")),
+        "emissor_acronimo": texto_ou_nulo(conteudo.get("EmissorAcronimo")),
+        "data_publicacao": validar_data(conteudo.get("DataPublicacao")),
+        "publicacao": texto_ou_nulo(conteudo.get("Publicacao")),
+        "eli": texto_ou_nulo(conteudo.get("ELI")),
+        "url_detalhe": item["url_detalhe"],
+        "url_pdf": texto_ou_nulo(conteudo.get("URL_PDF")),
+        "vigencia": texto_ou_nulo(conteudo.get("Vigencia")),
+        "portal_ue": int(bool(menu.get("HasDireitoUniaoEuropeia"))),
+        "portal_ue_actos": texto_ou_nulo(schema.get("EliTransposeText")),
+        "portal_modificacoes": int(bool(menu.get("HasModificacao"))),
+        "portal_consolidada": int(bool(menu.get("HasLegConsPublished"))),
+        "portal_rectificacao": int(bool(menu.get("HasRectificacao"))),
+        "palavras": len((texto or "").split()),
+        "estado": resultado,
+        "recolhido_em": recolhido_em,
+    }
+    return linha, texto, texto_html
+
+
+def gravar_bruto(pasta_base: Path, linha: dict, recolhido_em: str, respostas: list) -> tuple:
+    """
+    Grava as respostas do portal sem alterações em bruto/AAAA/MM/<id_acto>.json.
+
+    O ficheiro é escrito primeiro com outro nome e só depois renomeado, para nunca ficar
+    um ficheiro a meio com o nome definitivo.
+
+    Parâmetros:
+        pasta_base: pasta da base de dados (os caminhos em bruto são relativos a ela).
+        linha: linha da tabela actos (usa id_acto, data_publicacao e url_detalhe).
+        recolhido_em: quando a página foi lida.
+        respostas: respostas capturadas na página.
+
+    Retorno:
+        Tuplo (caminho relativo à pasta da base, SHA-256 dos bytes do ficheiro).
+    """
+    data_publicacao = linha["data_publicacao"]
+    caminho_relativo = f"bruto/{data_publicacao[:4]}/{data_publicacao[5:7]}/{linha['id_acto']}.json"
+    caminho = pasta_base / caminho_relativo
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    conteudo = json.dumps(
+        {
+            "id_acto": linha["id_acto"],
+            "url_detalhe": linha["url_detalhe"],
+            "recolhido_em": recolhido_em,
+            "respostas": respostas,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    temporario = caminho.with_name(caminho.name + ".tmp")
+    temporario.write_bytes(conteudo)
+    os.replace(temporario, caminho)
+    return caminho_relativo, hashlib.sha256(conteudo).hexdigest()
+
+
+def registar_tentativa(ligacao: sqlite3.Connection, tentativa: dict) -> None:
+    """
+    Grava uma tentativa na tabela tentativas, numa transacção própria.
+
+    Parâmetros:
+        ligacao: ligação à base.
+        tentativa: dicionário com id_acto, inicio, duracao_s, resultado, codigo_http e erro.
+    """
+    with ligacao:
+        ligacao.execute(
+            """INSERT INTO tentativas (id_acto, inicio, duracao_s, resultado, codigo_http, erro)
+               VALUES (:id_acto, :inicio, :duracao_s, :resultado, :codigo_http, :erro)""",
+            tentativa,
+        )
+
+
+def gravar_acto(ligacao: sqlite3.Connection, linha: dict, texto, texto_html, tentativa: dict) -> None:
+    """
+    Grava um acto recolhido: a linha de actos, a de textos e a tentativa, numa só transacção.
+
+    Parâmetros:
+        ligacao: ligação à base.
+        linha: linha completa da tabela actos.
+        texto, texto_html: texto simples e texto em HTML (ou None).
+        tentativa: tentativa que recolheu o acto.
+    """
+    with ligacao:
+        ligacao.execute(
+            """INSERT INTO actos (id_acto, tipo, numero, titulo, sumario, emissor, emissor_acronimo,
+                   data_publicacao, publicacao, eli, url_detalhe, url_pdf, vigencia, portal_ue,
+                   portal_ue_actos, portal_modificacoes, portal_consolidada, portal_rectificacao,
+                   palavras, estado, recolhido_em, bruto_caminho, bruto_hash)
+               VALUES (:id_acto, :tipo, :numero, :titulo, :sumario, :emissor, :emissor_acronimo,
+                   :data_publicacao, :publicacao, :eli, :url_detalhe, :url_pdf, :vigencia, :portal_ue,
+                   :portal_ue_actos, :portal_modificacoes, :portal_consolidada, :portal_rectificacao,
+                   :palavras, :estado, :recolhido_em, :bruto_caminho, :bruto_hash)""",
+            linha,
+        )
+        ligacao.execute(
+            "INSERT INTO textos (id_acto, texto, texto_html) VALUES (?, ?, ?)",
+            (linha["id_acto"], texto, texto_html),
+        )
+        ligacao.execute(
+            """INSERT INTO tentativas (id_acto, inicio, duracao_s, resultado, codigo_http, erro)
+               VALUES (:id_acto, :inicio, :duracao_s, :resultado, :codigo_http, :erro)""",
+            tentativa,
+        )
+
+
+def processar_acto(ligacao: sqlite3.Connection, page, item: dict, pasta_base: Path) -> str:
+    """
+    Abre um acto, grava o ficheiro em bruto e as linhas da base, e regista a tentativa.
+
+    Parâmetros:
+        ligacao: ligação à base.
+        page: página do Playwright.
+        item: acto por recolher.
+        pasta_base: pasta da base de dados.
+
+    Retorno:
+        Resultado da tentativa: com_texto, sem_texto, sem_dados, erro_http ou excepcao.
+    """
+    inicio = agora_texto()
+    relogio = time.perf_counter()
+    tentativa = {"id_acto": item["id_acto"], "inicio": inicio, "duracao_s": None,
+                 "resultado": "excepcao", "codigo_http": None, "erro": None}
+    try:
+        captura = capturar_acto(page, item["url_detalhe"])
+    except Exception as excepcao:
+        tentativa["duracao_s"] = round(time.perf_counter() - relogio, 3)
+        tentativa["erro"] = f"{type(excepcao).__name__}: {excepcao}"[:1000]
+        registar_tentativa(ligacao, tentativa)
+        return "excepcao"
+
+    classificacao = classificar_captura(captura, item["id_acto"])
+    tentativa["duracao_s"] = captura["duracao_s"]
+    tentativa["resultado"] = classificacao["resultado"]
+    tentativa["codigo_http"] = classificacao["codigo_http"]
+    tentativa["erro"] = classificacao["erro"]
+    if classificacao["resultado"] not in RESULTADOS_COM_ACTO:
+        registar_tentativa(ligacao, tentativa)
+        return classificacao["resultado"]
+
+    try:
+        linha, texto, texto_html = extrair_linha_acto(item, classificacao["dados"], inicio, classificacao["resultado"])
+        linha["bruto_caminho"], linha["bruto_hash"] = gravar_bruto(pasta_base, linha, inicio, captura["respostas"])
+        gravar_acto(ligacao, linha, texto, texto_html, tentativa)
+    except (ValueError, OSError, sqlite3.Error) as excepcao:
+        tentativa["resultado"] = "excepcao"
+        tentativa["erro"] = f"{type(excepcao).__name__}: {excepcao}"[:1000]
+        registar_tentativa(ligacao, tentativa)
+        return "excepcao"
+    return classificacao["resultado"]
+
+
+def calcular_espera_s(falhas_seguidas: int) -> float:
+    """
+    Devolve a espera depois de uma falha, que cresce com o número de falhas seguidas.
+
+    Parâmetros:
+        falhas_seguidas: número de falhas seguidas, a contar com a última (1 ou mais).
+
+    Retorno:
+        Segundos de espera (1, 5, 15 e depois 60 minutos).
+    """
+    posicao = min(falhas_seguidas, len(ESPERAS_APOS_FALHA_MIN)) - 1
+    return ESPERAS_APOS_FALHA_MIN[posicao] * 60.0
+
+
+def recolher_lista(ligacao: sqlite3.Connection, lista: list, pasta_base: Path, pausa: float, playwright) -> Counter:
+    """
+    Recolhe os actos de uma lista, um de cada vez, com pausas e esperas crescentes depois de falhas.
+
+    Pára ao fim de MAX_FALHAS_SEGUIDAS falhas seguidas, ou quando o utilizador carrega em Ctrl+C;
+    o que já foi gravado fica gravado.
+
+    Parâmetros:
+        ligacao: ligação à base.
+        lista: actos por recolher.
+        pasta_base: pasta da base de dados.
+        pausa: segundos de pausa entre páginas.
+        playwright: objecto devolvido por sync_playwright().
+
+    Retorno:
+        Contagem dos resultados das tentativas desta execução.
+    """
+    contagem = Counter()
+    falhas_seguidas = 0
+    browser, page = abrir_browser(playwright)
+    try:
+        for posicao, item in enumerate(lista, 1):
+            if posicao > 1 and (posicao - 1) % REINICIAR_BROWSER_A_CADA == 0:
+                browser.close()
+                browser, page = abrir_browser(playwright)
+
+            resultado = processar_acto(ligacao, page, item, pasta_base)
+            contagem[resultado] += 1
+            if posicao % 25 == 0 or posicao == len(lista):
+                print(f"{posicao}/{len(lista)} actos processados: " + ", ".join(
+                    f"{nome} {quantidade}" for nome, quantidade in sorted(contagem.items())), flush=True)
+
+            if resultado in RESULTADOS_COM_ACTO:
+                falhas_seguidas = 0
+            else:
+                falhas_seguidas += 1
+                print(f"Falha ({resultado}) no acto {item['id_acto']}: {item['url_detalhe']}", flush=True)
+                if falhas_seguidas >= MAX_FALHAS_SEGUIDAS:
+                    print(f"{falhas_seguidas} falhas seguidas: a recolha pára aqui. "
+                          "Ver a tabela tentativas antes de voltar a correr.", flush=True)
+                    break
+                espera = calcular_espera_s(falhas_seguidas)
+                print(f"Espera de {espera / 60:.0f} min antes do acto seguinte.", flush=True)
+                time.sleep(espera)
+
+            if posicao < len(lista):
+                time.sleep(pausa)
+    except KeyboardInterrupt:
+        print("Recolha interrompida pelo utilizador; o que já foi gravado fica gravado.", flush=True)
+    finally:
+        browser.close()
+    return contagem
+
+
+# ---------------------------------------------------------------------------
+# Estado
+# ---------------------------------------------------------------------------
+
+def mostrar_estado(ligacao: sqlite3.Connection) -> None:
+    """
+    Mostra o ponto da situação do índice e da recolha, sem fazer pedidos ao portal.
+
+    Parâmetros:
+        ligacao: ligação à base.
+    """
+    meses, primeiro, ultimo = ligacao.execute(
+        """SELECT count(*), min(data_de), max(data_ate) FROM consultas
+           WHERE substr(data_de, 9, 2) = '01' AND data_ate = date(data_de, '+1 month', '-1 day')"""
+    ).fetchone()
+    no_indice = ligacao.execute("SELECT count(*) FROM indice").fetchone()[0]
+    print("\nEstado da base")
+    print(f"  Índice: {meses} meses pesquisados"
+          + (f" ({primeiro[:7]} a {ultimo[:7]})" if meses else "") + f"; {no_indice} actos no índice.")
+    for data_de, total, recebidos in ligacao.execute(
+        """SELECT data_de, total_servidor, resultados_recebidos FROM consultas
+           WHERE data_de = data_ate AND total_servidor > resultados_recebidos"""
+    ):
+        print(f"  AVISO: em {data_de} o servidor indicou {total} actos e só chegaram {recebidos}.")
+
+    estados = dict(ligacao.execute("SELECT estado, count(*) FROM actos GROUP BY estado").fetchall())
+    por_recolher, de_lado = ligacao.execute(
+        "SELECT count(*), coalesce(sum(tentativas_falhadas >= ?), 0) FROM v_actos_por_recolher",
+        (MAX_TENTATIVAS_POR_ACTO,),
+    ).fetchone()
+    print(f"  Recolha: {estados.get('com_texto', 0)} actos com texto, {estados.get('sem_texto', 0)} sem texto, "
+          f"{por_recolher} por recolher ({de_lado} postos de lado depois de "
+          f"{MAX_TENTATIVAS_POR_ACTO} tentativas falhadas).")
+    tentativas = ligacao.execute("SELECT resultado, count(*) FROM tentativas GROUP BY resultado ORDER BY 2 DESC").fetchall()
+    if tentativas:
+        print("  Tentativas: " + ", ".join(f"{resultado} {quantidade}" for resultado, quantidade in tentativas) + ".")
+    for ano, total, recolhidos in ligacao.execute(
+        """SELECT substr(i.data_publicacao, 1, 4), count(*), count(a.id_acto)
+           FROM indice AS i LEFT JOIN actos AS a ON a.id_acto = i.id_acto
+           GROUP BY 1 ORDER BY 1"""
+    ):
+        print(f"    {ano}: {recolhidos} de {total} recolhidos")
+
+
+# ---------------------------------------------------------------------------
+# Orquestração
+# ---------------------------------------------------------------------------
+
+def correr_indice(argumentos) -> None:
+    """Pesquisa no portal os meses do período que faltam e grava o índice."""
+    ligacao = abrir_base(argumentos.base)
+    pendentes = meses_por_pesquisar(ligacao, argumentos.de, argumentos.ate, date.today())
+    print(f"{len(pendentes)} meses por pesquisar entre {argumentos.de} e {argumentos.ate}.", flush=True)
+    if pendentes:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser, page = abrir_browser(playwright)
+            meses_falhados = 0
+            try:
+                for data_de, data_ate in pendentes:
+                    try:
+                        indexar_mes(page, ligacao, data_de, data_ate, argumentos.limite_resultados, argumentos.pausa)
+                        meses_falhados = 0
+                    except Exception as excepcao:
+                        meses_falhados += 1
+                        print(f"  ERRO no mês {data_de[:7]} (nada foi gravado): "
+                              f"{type(excepcao).__name__}: {excepcao}", flush=True)
+                        if meses_falhados >= MAX_MESES_FALHADOS_SEGUIDOS:
+                            print(f"{meses_falhados} meses falhados seguidos: o índice pára aqui.", flush=True)
+                            break
+            except KeyboardInterrupt:
+                print("Índice interrompido pelo utilizador; os meses completos ficam gravados.", flush=True)
+            finally:
+                browser.close()
+    actualizar_estatisticas(ligacao)
+    mostrar_estado(ligacao)
+    ligacao.close()
+
+
+def correr_recolha(argumentos) -> None:
+    """Recolhe os actos por recolher (todos, ou só alguns de cada ano no piloto)."""
+    ligacao = abrir_base(argumentos.base)
+    lista = listar_por_recolher(ligacao)
+    if argumentos.fase == "piloto":
+        lista = escolher_piloto(lista, argumentos.por_ano)
+    if argumentos.maximo:
+        lista = lista[: argumentos.maximo]
+    horas = len(lista) * (argumentos.pausa + 1.1) / 3600
+    print(f"{len(lista)} actos a abrir nesta execução (cerca de {horas:.1f} h com a pausa de "
+          f"{argumentos.pausa:.0f} s).", flush=True)
+    if lista:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            recolher_lista(ligacao, lista, Path(argumentos.base).parent, argumentos.pausa, playwright)
+    actualizar_estatisticas(ligacao)
+    mostrar_estado(ligacao)
+    ligacao.close()
+
+
+def main():
+    """Lê os argumentos e corre a fase pedida."""
+    analisador = argparse.ArgumentParser(
+        description="Recolha da 1.ª série do Diário da República para a base dr_2020_2026.sqlite."
+    )
+    analisador.add_argument("fase", choices=["indice", "recolha", "piloto", "estado"], help="fase a correr")
+    analisador.add_argument("--base", type=Path, default=BASE_POR_OMISSAO,
+                            help="ficheiro da base (omisso: dr_2020_2026.sqlite nesta pasta)")
+    analisador.add_argument("--pausa", type=float, default=PAUSA_ENTRE_PAGINAS_S,
+                            help="segundos de pausa entre páginas do portal (omisso: 20, por precaução)")
+    analisador.add_argument("--de", type=mes_valido, default="2020-01", help="índice: primeiro mês, AAAA-MM")
+    analisador.add_argument("--ate", type=mes_valido, default="2026-12", help="índice: último mês, AAAA-MM")
+    analisador.add_argument("--limite-resultados", type=int, default=RESULTADOS_POR_PAGINA,
+                            help="índice: resultados máximos por consulta; acima disto o intervalo é partido")
+    analisador.add_argument("--maximo", type=int, default=None, help="recolha: máximo de actos a abrir nesta execução")
+    analisador.add_argument("--por-ano", type=int, default=3, help="piloto: actos de cada ano")
+    argumentos = analisador.parse_args()
+
+    if argumentos.fase == "indice":
+        correr_indice(argumentos)
+    elif argumentos.fase in ("recolha", "piloto"):
+        correr_recolha(argumentos)
+    else:
+        ligacao = abrir_base(argumentos.base)
+        mostrar_estado(ligacao)
+        ligacao.close()
+
+
+if __name__ == "__main__":
+    main()

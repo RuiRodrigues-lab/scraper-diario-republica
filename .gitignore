@@ -1,0 +1,18 @@
+# Ficheiros desta pasta que não vão para o repositório.
+
+# A base SQLite e os ficheiros do modo WAL: são binários e vão chegar a vários GB.
+# O scraper_dr.py cria a base a partir do esquema quando ela não existe.
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Respostas do portal guardadas em bruto pelo scraper (um ficheiro JSON por acto).
+bruto/
+
+# Ambiente virtual e cache do Python.
+.venv/
+__pycache__/
+
+# Notas de trabalho que ficam só nesta pasta.
+HANDOVER.txt
+claude.md
