@@ -15,6 +15,10 @@ Fases (o primeiro argumento escolhe a fase):
   indice   Pesquisa avançada da 1.ª série, um mês de cada vez. A página mostra no máximo 200
            resultados: se o servidor indicar mais, o intervalo é partido ao meio. Grava as
            tabelas consultas, indice e consultas_actos, um mês de cada vez, numa só transacção.
+           Um mês só é gravado se o número de actos encontrados for o total que o servidor
+           indica; senão falha, e volta a ser pesquisado na execução seguinte. Depois de um
+           mês falhado, espera 1 e depois 5 minutos e reabre o browser; ao fim de 3 meses
+           falhados seguidos, o índice pára.
            Os meses já pesquisados e os que ainda não acabaram ficam de fora.
   recolha  Abre cada acto do índice que ainda não está na tabela actos (vista
            v_actos_por_recolher) e grava o ficheiro em bruto e as linhas de actos, textos e
@@ -62,6 +66,7 @@ TABELAS_NECESSARIAS = ("consultas", "indice", "consultas_actos", "actos", "texto
 
 # Índice
 RESULTADOS_POR_PAGINA = 200
+PRAZO_PESQUISA_S = 30.0  # espera máxima pela resposta do servidor em cada passo da pesquisa
 MAX_MESES_FALHADOS_SEGUIDOS = 3
 PALAVRAS_LIGACAO = {"do", "da", "de", "dos", "das"}
 
@@ -248,9 +253,59 @@ def meses_por_pesquisar(ligacao: sqlite3.Connection, de: str, ate: str, hoje: da
     return pendentes
 
 
+def ler_resultados(respostas: list) -> tuple:
+    """
+    Lê o total e os resultados das respostas DataActionGetPesquisas do servidor.
+
+    Parâmetros:
+        respostas: respostas JSON da pesquisa (o campo data.Resultado é JSON em texto).
+
+    Retorno:
+        Tuplo (total indicado pelo servidor ou None, resultados do servidor por id).
+    """
+    total = None
+    resultados = {}
+    for resposta in respostas:
+        resultado_texto = resposta.get("data", {}).get("Resultado", "")
+        if not resultado_texto:
+            continue
+        resultado = json.loads(resultado_texto)
+        total = resultado.get("hits", {}).get("total", {}).get("value", total)
+        for hit in resultado.get("hits", {}).get("hits", []):
+            fonte = hit.get("_source", {})
+            if fonte.get("id"):
+                resultados[str(fonte.get("dbId") or fonte.get("id").split("_")[0])] = fonte
+    return total, resultados
+
+
+def esperar_resultados(page, respostas: list, inicio: int) -> bool:
+    """
+    Espera que chegue do servidor uma resposta da pesquisa com o total de resultados.
+
+    Parâmetros:
+        page: página do Playwright.
+        respostas: respostas da pesquisa recebidas até agora (a lista cresce enquanto se espera).
+        inicio: posição na lista a partir da qual as respostas contam como novas.
+
+    Retorno:
+        True se a resposta chegou no prazo de PRAZO_PESQUISA_S segundos; False se não chegou.
+    """
+    prazo = time.perf_counter() + PRAZO_PESQUISA_S
+    while time.perf_counter() < prazo:
+        total, _ = ler_resultados(respostas[inicio:])
+        if total is not None:
+            return True
+        page.wait_for_timeout(150)
+    return False
+
+
 def pesquisar_intervalo(page, data_de: str, data_ate: str, pausa: float) -> tuple:
     """
-    Faz uma pesquisa avançada na 1.ª série entre duas datas, com 200 resultados por página.
+    Faz uma pesquisa avançada na 1.ª série entre duas datas.
+
+    Espera pelas respostas do servidor (no máximo PRAZO_PESQUISA_S segundos em cada passo), e
+    não um tempo fixo. Se a primeira página não trouxer todos os resultados e eles couberem
+    numa página de 200, muda o número de resultados por página.
 
     Parâmetros:
         page: página do Playwright.
@@ -258,8 +313,10 @@ def pesquisar_intervalo(page, data_de: str, data_ate: str, pausa: float) -> tupl
         pausa: segundos de espera entre o formulário, a pesquisa e a mudança de página.
 
     Retorno:
-        Tuplo (total indicado pelo servidor ou None, resultados do servidor por id,
+        Tuplo (total indicado pelo servidor, resultados do servidor por id,
         ligações /dr/detalhe/ encontradas na página).
+
+    Levanta ValueError se o servidor não responder à pesquisa no prazo.
     """
     respostas = []
 
@@ -284,21 +341,28 @@ def pesquisar_intervalo(page, data_de: str, data_ate: str, pausa: float) -> tupl
         campos_data.nth(1).press("Enter")
         page.wait_for_timeout(300)
         page.locator("#Pesquisar").click()
-        page.wait_for_url("**/dr/pesquisa*", timeout=30000)
-        page.wait_for_timeout(2000)
+        if not esperar_resultados(page, respostas, 0):
+            raise ValueError(f"a pesquisa de {data_de} a {data_ate} não teve resposta do servidor "
+                             f"em {PRAZO_PESQUISA_S:.0f} s")
+        page.wait_for_timeout(2000)  # margem para a página mostrar os resultados e o selector
+        total, resultados = ler_resultados(respostas)
 
-        # Pôr o maior número de resultados por página que o selector oferecer (até 200). O portal
-        # só mostra as opções que fazem sentido para o número de resultados, e pode nem mostrar o
-        # selector; nesse caso valem as respostas da pesquisa inicial.
-        opcoes = [texto.strip() for texto in page.locator("#Dropdown2 option").all_inner_texts()]
-        tamanhos = [int(texto) for texto in opcoes if texto.isdigit() and int(texto) <= RESULTADOS_POR_PAGINA]
-        if tamanhos and max(tamanhos) > min(tamanhos):
-            primeira_nova = len(respostas)
-            time.sleep(pausa)
-            page.locator("#Dropdown2").select_option(label=str(max(tamanhos)))
-            page.wait_for_timeout(2500)
-            if len(respostas) > primeira_nova:
-                respostas = respostas[primeira_nova:]
+        # Se a primeira página não trouxe todos os resultados e eles cabem numa página de 200,
+        # pôr o maior número de resultados por página que o selector oferecer. O portal só mostra
+        # as opções que fazem sentido para o número de resultados, e pode nem mostrar o selector.
+        # Com mais de 200 resultados não vale a pena: o intervalo vai ser partido ao meio.
+        # Se a página nova não chegar no prazo, ficam os resultados da primeira, e o intervalo
+        # também é partido ao meio.
+        if len(resultados) < total <= RESULTADOS_POR_PAGINA:
+            opcoes = [texto.strip() for texto in page.locator("#Dropdown2 option").all_inner_texts()]
+            tamanhos = [int(texto) for texto in opcoes if texto.isdigit() and int(texto) <= RESULTADOS_POR_PAGINA]
+            if tamanhos and max(tamanhos) > min(tamanhos):
+                primeira_nova = len(respostas)
+                time.sleep(pausa)
+                page.locator("#Dropdown2").select_option(label=str(max(tamanhos)))
+                if esperar_resultados(page, respostas, primeira_nova):
+                    page.wait_for_timeout(2500)  # margem para a página mostrar as ligações
+                    total, resultados = ler_resultados(respostas[primeira_nova:])
 
         ligacoes = page.eval_on_selector_all(
             "a[href*='/dr/detalhe/']",
@@ -306,19 +370,6 @@ def pesquisar_intervalo(page, data_de: str, data_ate: str, pausa: float) -> tupl
         )
     finally:
         page.remove_listener("response", guardar_resposta)
-
-    total = None
-    resultados = {}
-    for resposta in respostas:
-        resultado_texto = resposta.get("data", {}).get("Resultado", "")
-        if not resultado_texto:
-            continue
-        resultado = json.loads(resultado_texto)
-        total = resultado.get("hits", {}).get("total", {}).get("value", total)
-        for hit in resultado.get("hits", {}).get("hits", []):
-            fonte = hit.get("_source", {})
-            if fonte.get("id"):
-                resultados[str(fonte.get("dbId") or fonte.get("id").split("_")[0])] = fonte
     return total, resultados, ligacoes
 
 
@@ -486,15 +537,19 @@ def indexar_mes(page, ligacao: sqlite3.Connection, data_de: str, data_ate: str, 
     Retorno:
         Número de actos gravados no índice do mês.
 
-    Levanta ValueError se o servidor não devolver resultados nem total para o mês, ou se um
-    resultado tiver uma data inválida; nesse caso nada do mês é gravado.
+    Levanta ValueError se uma pesquisa não tiver resposta do servidor, se um resultado tiver
+    uma data inválida, ou se o número de actos encontrados não for o total que o servidor
+    indica para o mês. Nesse caso nada do mês é gravado, e o mês volta a ser pesquisado na
+    execução seguinte.
     """
     print(f"Índice {data_de[:7]}:", flush=True)
     consultas = []
     pesquisar_com_particao(page, data_de, data_ate, limite, pausa, consultas)
-    if consultas[0]["total_servidor"] is None and not consultas[0]["resultados"]:
-        raise ValueError("o servidor não devolveu resultados nem total para o mês")
     linhas, ignoradas = compilar_indice(consultas)
+    total_mes = consultas[0]["total_servidor"]
+    if len(linhas) != total_mes:
+        raise ValueError(f"o servidor indica {total_mes} actos no mês e as pesquisas devolveram "
+                         f"{len(linhas)}: o mês não é gravado")
     gravar_mes(ligacao, consultas, linhas)
     construidos = sum(linha["url_construido"] for linha in linhas)
     print(
@@ -586,6 +641,19 @@ def abrir_browser(playwright) -> tuple:
     browser = playwright.chromium.launch(channel="msedge", headless=True)
     page = browser.new_context(user_agent=USER_AGENT).new_page()
     return browser, page
+
+
+def fechar_browser(browser) -> None:
+    """
+    Fecha o browser, sem parar o programa se ele já tiver morrido ou já estiver fechado.
+
+    Parâmetros:
+        browser: browser devolvido por abrir_browser.
+    """
+    try:
+        browser.close()
+    except Exception:
+        pass  # um browser que já morreu não precisa de ser fechado
 
 
 def tem_respostas_necessarias(respostas: list) -> bool:
@@ -1024,10 +1092,17 @@ def correr_indice(argumentos) -> None:
                         if meses_falhados >= MAX_MESES_FALHADOS_SEGUIDOS:
                             print(f"{meses_falhados} meses falhados seguidos: o índice pára aqui.", flush=True)
                             break
+                        # Como na recolha: dar tempo ao portal e recomeçar com um browser novo.
+                        espera = calcular_espera_s(meses_falhados)
+                        print(f"  Espera de {espera / 60:.0f} min e browser reaberto antes do mês seguinte.",
+                              flush=True)
+                        fechar_browser(browser)
+                        time.sleep(espera)
+                        browser, page = abrir_browser(playwright)
             except KeyboardInterrupt:
                 print("Índice interrompido pelo utilizador; os meses completos ficam gravados.", flush=True)
             finally:
-                browser.close()
+                fechar_browser(browser)
     actualizar_estatisticas(ligacao)
     mostrar_estado(ligacao)
     ligacao.close()
