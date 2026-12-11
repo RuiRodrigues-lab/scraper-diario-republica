@@ -32,8 +32,8 @@ Ritmo: uma pausa de 20 s entre páginas e entre os passos de cada pesquisa. É u
 decidida pelo Rui; na prova de conceito o portal não bloqueou a recolha.
 
 Falhas: cada tentativa de abrir um acto fica na tabela tentativas. Depois de uma falha, a
-espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos), e a execução pára ao fim de
-10 falhas seguidas. Um acto que falhou 3 vezes fica de lado e aparece no estado.
+espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos) e o browser é reaberto; a execução
+pára ao fim de 10 falhas seguidas. Um acto que falhou 3 vezes fica de lado e aparece no estado.
 No fim de cada fase corre-se ANALYZE, para o SQLite escolher bem como fazer as consultas.
 
 Uso (com o ambiente virtual desta pasta):
@@ -45,6 +45,7 @@ Uso (com o ambiente virtual desta pasta):
 """
 
 import argparse
+import base64
 import calendar
 import hashlib
 import json
@@ -68,7 +69,7 @@ TABELAS_NECESSARIAS = ("consultas", "indice", "consultas_actos", "actos", "texto
 RESULTADOS_POR_PAGINA = 200
 PRAZO_PESQUISA_S = 30.0  # espera máxima pela resposta do servidor em cada passo da pesquisa
 MAX_MESES_FALHADOS_SEGUIDOS = 3
-PALAVRAS_LIGACAO = {"do", "da", "de", "dos", "das"}
+PALAVRAS_LIGACAO = {"do", "da", "de", "dos", "das", "a"}  # o portal tira-as do tipo no endereço
 
 # Recolha
 PAUSA_ENTRE_PAGINAS_S = 20.0  # precaução decidida pelo Rui, não uma resposta a um bloqueio do portal
@@ -78,6 +79,9 @@ RESPOSTAS_NECESSARIAS = (
     "ActionGetSchemaOrgGeneralInfo",        # metadados ELI, entre eles os actos da UE associados
     "DataActionGetAllLeftMenuData",         # indicadores do menu lateral (UE, modificações, ...)
 )
+# Memória da sessão CDP de reserva (ver abrir_sessao_cdp): bytes guardados por resposta e no total
+MEMORIA_CDP_POR_RESPOSTA = 100 * 1024 * 1024
+MEMORIA_CDP_TOTAL = 300 * 1024 * 1024
 SEMENTE_ORDEM = 42
 MAX_TENTATIVAS_POR_ACTO = 3
 ESPERAS_APOS_FALHA_MIN = (1, 5, 15, 60)
@@ -414,10 +418,23 @@ def id_do_endereco(href: str) -> str:
     return href.rstrip("/").split("-")[-1]
 
 
-def criar_slug(texto: str) -> str:
-    """Converte um texto em segmento de endereço: sem acentos, minúsculas, sem «do», «da», etc."""
+def criar_slug(texto: str, tirar_palavras_ligacao: bool = True) -> str:
+    """
+    Converte um texto em segmento de endereço: sem acentos, em minúsculas, com hífenes.
+
+    Parâmetros:
+        texto: texto a converter (ex. «Decreto Legislativo Regional»).
+        tirar_palavras_ligacao: se True, tira também as palavras de PALAVRAS_LIGACAO
+            («do», «da», «a», ...). Serve para o tipo; no número tem de ser False, porque
+            a letra de «1-A/2020» fica no endereço.
+
+    Retorno:
+        O segmento (ex. «decreto-legislativo-regional»).
+    """
     sem_acentos = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii").lower()
-    partes = [parte for parte in re.split(r"[^a-z0-9]+", sem_acentos) if parte and parte not in PALAVRAS_LIGACAO]
+    partes = [parte for parte in re.split(r"[^a-z0-9]+", sem_acentos) if parte]
+    if tirar_palavras_ligacao:
+        partes = [parte for parte in partes if parte not in PALAVRAS_LIGACAO]
     return "-".join(partes)
 
 
@@ -425,7 +442,13 @@ def construir_href(fonte: dict, id_texto: str) -> str:
     """
     Constrói o endereço de detalhe de um acto a partir dos metadados do servidor.
 
-    O portal resolve a página pelo id no fim do endereço (ex. /dr/detalhe/decreto-lei/133-2006-537244).
+    O portal não abre o acto só pelo id no fim do endereço: com o resto do endereço errado,
+    manda para /dr/error. Por isso o endereço segue a regra das ligações do próprio portal,
+    confirmada nas 11 003 ligações do índice de 2020-01 a 2026-11 (10/12/2026):
+      - tipo sem acentos e sem «do», «da», «de», «dos», «das» e «a»;
+      - do número só fica «N/AAAA»: o portal tira o que vem depois do ano (/A, /M, /1).
+    Exemplos: Decreto Regulamentar Regional 1/2020/M → decreto-regulamentar-regional/1-2020-<id>;
+    Portaria 76/2024/1 → portaria/76-2024-<id>; Decreto-Lei 1-A/2020 → decreto-lei/1-a-2020-<id>.
 
     Parâmetros:
         fonte: resultado do servidor para o acto.
@@ -434,7 +457,8 @@ def construir_href(fonte: dict, id_texto: str) -> str:
     Retorno:
         Endereço relativo da página de detalhe.
     """
-    numero = criar_slug(fonte.get("numero") or "")
+    numero_e_ano = "/".join((fonte.get("numero") or "").split("/")[:2])
+    numero = criar_slug(numero_e_ano, tirar_palavras_ligacao=False)
     tipo = criar_slug(fonte.get("tipo") or "") or "diploma"
     return f"/dr/detalhe/{tipo}/{numero + '-' if numero else ''}{id_texto}"
 
@@ -664,11 +688,70 @@ def tem_respostas_necessarias(respostas: list) -> bool:
     return True
 
 
+def e_resposta_necessaria(url: str) -> bool:
+    """Diz se o endereço é o de uma das três respostas de que a recolha precisa."""
+    return "/screenservices/" in url and any(chave in url for chave in RESPOSTAS_NECESSARIAS)
+
+
+def abrir_sessao_cdp(page):
+    """
+    Abre na página uma sessão CDP nossa, com mais memória para os corpos das respostas.
+
+    O browser guarda o corpo de cada resposta para cada sessão que observa a rede, até ao limite
+    dessa sessão, e descarta-o se o passar. A sessão do Playwright usa os limites por omissão: com
+    eles, o browser descartou o conteúdo da RCM 136/2024 (10 486 585 bytes, por HTTP/3) antes de
+    o Playwright o ler (11/12/2026). Esta sessão guarda até MEMORIA_CDP_POR_RESPOSTA bytes por
+    resposta e serve de reserva em ler_corpos_em_falta.
+
+    Parâmetros:
+        page: página do Playwright.
+
+    Retorno:
+        A sessão CDP, já a observar a rede.
+    """
+    sessao = page.context.new_cdp_session(page)
+    sessao.send("Network.enable", {"maxResourceBufferSize": MEMORIA_CDP_POR_RESPOSTA,
+                                   "maxTotalBufferSize": MEMORIA_CDP_TOTAL})
+    return sessao
+
+
+def ler_corpos_em_falta(sessao, respostas: list, ids_cdp: dict) -> None:
+    """
+    Lê pela sessão CDP de reserva o corpo das respostas necessárias que o Playwright não conseguiu ler.
+
+    O corpo lido é o mesmo que a página recebeu: não há um segundo pedido ao portal. Se também a
+    sessão de reserva o tiver perdido, o corpo fica None e a tentativa fica sem_dados, como antes.
+
+    Parâmetros:
+        sessao: sessão de abrir_sessao_cdp.
+        respostas: respostas capturadas; aqui é preenchido o corpo das que faltam.
+        ids_cdp: endereço -> ids CDP das respostas necessárias, pela ordem em que chegaram.
+    """
+    vistas = Counter()
+    for resposta in respostas:
+        url = resposta["url"]
+        posicao = vistas[url]
+        vistas[url] += 1
+        ids = ids_cdp.get(url, [])
+        if resposta["corpo"] is not None or not e_resposta_necessaria(url) or posicao >= len(ids):
+            continue
+        try:
+            lido = sessao.send("Network.getResponseBody", {"requestId": ids[posicao]})
+            corpo = base64.b64decode(lido["body"]).decode("utf-8") if lido.get("base64Encoded") else lido["body"]
+        except Exception:
+            continue  # também a sessão de reserva o perdeu: a tentativa fica sem_dados
+        resposta["corpo"] = corpo
+        print(f"Corpo de {url.split('/')[-1]} lido pela sessão CDP de reserva ({len(corpo)} caracteres).", flush=True)
+
+
 def capturar_acto(page, url_detalhe: str) -> dict:
     """
     Abre a página de um acto e guarda as respostas JSON que a página carrega.
 
     Espera até chegarem as três respostas necessárias, no máximo PRAZO_RESPOSTAS_S segundos.
+    Os corpos são lidos pelo Playwright; o de uma resposta necessária que o Playwright não consiga
+    ler (como o de um acto muito grande) é lido depois pela sessão CDP de reserva, que vê a mesma
+    resposta (abrir_sessao_cdp e ler_corpos_em_falta).
 
     Parâmetros:
         page: página do Playwright.
@@ -682,6 +765,7 @@ def capturar_acto(page, url_detalhe: str) -> dict:
     Levanta as excepções do Playwright (por exemplo, tempo esgotado ao abrir a página).
     """
     respostas = []
+    ids_cdp = {}
 
     def guardar_resposta(resposta):
         """Guarda url, código HTTP e corpo das respostas de dados (chamada pelo Playwright a cada resposta)."""
@@ -693,17 +777,30 @@ def capturar_acto(page, url_detalhe: str) -> dict:
             corpo = None
         respostas.append({"url": resposta.url, "estado_http": resposta.status, "corpo": corpo})
 
+    def guardar_id_cdp(evento):
+        """Guarda o id CDP de cada resposta necessária (chamada pela sessão de reserva a cada resposta)."""
+        url = evento["response"]["url"]
+        if e_resposta_necessaria(url):
+            ids_cdp.setdefault(url, []).append(evento["requestId"])
+
     inicio = time.perf_counter()
+    sessao = abrir_sessao_cdp(page)
+    sessao.on("Network.responseReceived", guardar_id_cdp)
     page.on("response", guardar_resposta)
     try:
         resposta_pagina = page.goto(url_detalhe, wait_until="domcontentloaded", timeout=45000)
         prazo = time.perf_counter() + PRAZO_RESPOSTAS_S
         while not tem_respostas_necessarias(respostas) and time.perf_counter() < prazo:
             page.wait_for_timeout(150)
+        ler_corpos_em_falta(sessao, respostas, ids_cdp)
         duracao = time.perf_counter() - inicio
         page.wait_for_timeout(500)  # margem para as outras respostas da página
     finally:
         page.remove_listener("response", guardar_resposta)
+        try:
+            sessao.detach()
+        except Exception:
+            pass  # o browser morreu: a sessão já acabou
     return {
         "estado_http_pagina": resposta_pagina.status if resposta_pagina is not None else None,
         "respostas": respostas,
@@ -733,8 +830,9 @@ def classificar_captura(captura: dict, id_acto: int) -> dict:
     """
     Decide o resultado de uma tentativa a partir das respostas capturadas.
 
-    Resultados: com_texto, sem_texto, sem_dados (falta uma resposta necessária, não é JSON,
-    ou é de outro acto) e erro_http (a página ou uma resposta necessária deu erro HTTP).
+    Resultados: com_texto, sem_texto, sem_dados (o portal devolveu o acto vazio, falta uma
+    resposta necessária, não é JSON, ou é de outro acto) e erro_http (a página ou uma resposta
+    necessária deu erro HTTP).
 
     Parâmetros:
         captura: resultado de capturar_acto.
@@ -761,11 +859,17 @@ def classificar_captura(captura: dict, id_acto: int) -> dict:
             dados[chave] = json.loads(resposta["corpo"]).get("data") or {}
         except (TypeError, ValueError, AttributeError):
             em_falta.append(chave)
+
+    # O portal às vezes devolve o acto vazio (Id 0, data 1900-01-01) e manda a página para /dr/error,
+    # que já não pede o menu lateral; foi o caso do Acórdão do STJ 1/2021 (id 164955309) a 11/12/2026.
+    conteudo = (dados.get("DataActionGetAllConteudoDetalheData") or {}).get("DetalheConteudo") or {}
+    if str(conteudo.get("Id")) == "0":
+        return {"resultado": "sem_dados", "codigo_http": None,
+                "erro": "o portal devolveu o acto vazio (Id 0)", "dados": None}
     if em_falta:
         return {"resultado": "sem_dados", "codigo_http": None,
                 "erro": "sem resposta válida de " + ", ".join(em_falta), "dados": None}
 
-    conteudo = dados["DataActionGetAllConteudoDetalheData"].get("DetalheConteudo") or {}
     if str(conteudo.get("Id") or "") != str(id_acto):
         return {"resultado": "sem_dados", "codigo_http": None,
                 "erro": f"a página devolveu o acto {conteudo.get('Id')!r} em vez de {id_acto}", "dados": None}
@@ -971,6 +1075,8 @@ def recolher_lista(ligacao: sqlite3.Connection, lista: list, pasta_base: Path, p
     """
     Recolhe os actos de uma lista, um de cada vez, com pausas e esperas crescentes depois de falhas.
 
+    Depois de cada falha, fecha o browser e abre um novo antes do acto seguinte, como o índice:
+    se o browser morrer a meio, só falha o acto em curso, e não todos os seguintes.
     Pára ao fim de MAX_FALHAS_SEGUIDAS falhas seguidas, ou quando o utilizador carrega em Ctrl+C;
     o que já foi gravado fica gravado.
 
@@ -990,7 +1096,7 @@ def recolher_lista(ligacao: sqlite3.Connection, lista: list, pasta_base: Path, p
     try:
         for posicao, item in enumerate(lista, 1):
             if posicao > 1 and (posicao - 1) % REINICIAR_BROWSER_A_CADA == 0:
-                browser.close()
+                fechar_browser(browser)
                 browser, page = abrir_browser(playwright)
 
             resultado = processar_acto(ligacao, page, item, pasta_base)
@@ -1009,15 +1115,17 @@ def recolher_lista(ligacao: sqlite3.Connection, lista: list, pasta_base: Path, p
                           "Ver a tabela tentativas antes de voltar a correr.", flush=True)
                     break
                 espera = calcular_espera_s(falhas_seguidas)
-                print(f"Espera de {espera / 60:.0f} min antes do acto seguinte.", flush=True)
+                print(f"Espera de {espera / 60:.0f} min e browser reaberto antes do acto seguinte.", flush=True)
+                fechar_browser(browser)
                 time.sleep(espera)
+                browser, page = abrir_browser(playwright)
 
             if posicao < len(lista):
                 time.sleep(pausa)
     except KeyboardInterrupt:
         print("Recolha interrompida pelo utilizador; o que já foi gravado fica gravado.", flush=True)
     finally:
-        browser.close()
+        fechar_browser(browser)
     return contagem
 
 

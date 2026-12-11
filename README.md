@@ -9,7 +9,7 @@ para uma base SQLite pronta para análise e classificação de texto.**
 ![Playwright 1.65.3](https://img.shields.io/badge/Playwright-1.65.3-2EAD33)
 ![Microsoft Edge](https://img.shields.io/badge/browser-Microsoft%20Edge-0078D7)
 ![SQLite](https://img.shields.io/badge/SQLite-modo%20WAL-003B57?logo=sqlite&logoColor=white)
-![Estado](https://img.shields.io/badge/estado-recolha%20por%20fazer-orange)
+![Estado](https://img.shields.io/badge/estado-recolha%20em%20curso-blue)
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-yellow)](LICENSE)
 
 </div>
@@ -63,13 +63,27 @@ O portal [diariodarepublica.pt](https://diariodarepublica.pt) é uma aplicação
 
 ## Estado do projecto
 
+Ponto da situação a 11 de Dezembro de 2026:
+
 - [x] Esquema da base: 18 tabelas, 16 índices, 4 vistas e 3 gatilhos
 - [x] Scraper escrito e testado sem pedidos ao portal, com respostas simuladas a partir da prova de conceito
-- [ ] Índice de Janeiro de 2020 a Dezembro de 2026
-- [ ] Piloto com alguns actos de cada ano
-- [ ] Recolha completa
+- [x] Índice de Janeiro de 2020 a Novembro de 2026: 83 meses e 11 967 actos
+- [x] Piloto com 3 actos de cada ano: 21 actos, todos com texto
+- [ ] Recolha completa, feita por noites: 1 318 de 11 967 actos recolhidos
+- [ ] Índice e recolha de Dezembro de 2026, a partir de 1 de Janeiro de 2027
 - [ ] Segmentação a partir da base
 - [ ] Anotação com LLMs e classificador clássico
+
+| Ano | Actos no índice | Recolhidos |
+|---|---:|---:|
+| 2020 | 1 485 | 171 |
+| 2021 | 1 968 | 228 |
+| 2022 | 1 388 | 167 |
+| 2023 | 1 741 | 182 |
+| 2024 | 1 550 | 162 |
+| 2025 | 1 690 | 189 |
+| 2026 (até Novembro) | 2 145 | 219 |
+| **Total** | **11 967** | **1 318** |
 
 ## Estrutura do repositório
 
@@ -105,8 +119,8 @@ python scraper_dr.py indice --de 2020-01 --ate 2026-12
 # Piloto: 3 actos de cada ano, para verificar os dados antes da recolha longa
 python scraper_dr.py piloto --por-ano 3
 
-# ② Recolha: todos os actos do índice que ainda não estão na base
-python scraper_dr.py recolha
+# ② Recolha: actos do índice que ainda não estão na base, no máximo 650 por execução (cerca de 4 h)
+python scraper_dr.py recolha --maximo 650
 
 # Ponto da situação, sem pedidos ao portal
 python scraper_dr.py estado
@@ -129,10 +143,13 @@ Se a base não existir, é criada a partir do esquema.
 - **Retomável.** Com Ctrl+C, a recolha pára, fecha o browser e mantém o que já gravou. Ao correr de novo, continua onde ficou: o que já está na base não volta a ser pedido.
 - **Ordem aleatória, mas fixa.** A ordem depende só do id do acto e de uma semente (SHA-256), por isso uma recolha interrompida tem actos de todos os anos.
 - **Meses por acabar ficam de fora.** Dezembro de 2026 só entra no índice a partir de 1 de Janeiro de 2027.
-- **Falhas.** Cada tentativa fica registada na tabela `tentativas`. Depois de uma falha, a espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos), e a recolha pára ao fim de 10 falhas seguidas. Um acto com 3 tentativas falhadas fica de lado e aparece no `estado`.
-- **Browser reiniciado** a cada 500 actos.
+- **Falhas.** Cada tentativa fica registada na tabela `tentativas`. Depois de uma falha, a espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos) e o browser é reaberto; a recolha pára ao fim de 10 falhas seguidas. Um acto com 3 tentativas falhadas fica de lado e aparece no `estado`.
+- **Browser reiniciado** a cada 500 actos e depois de cada falha.
+- **Respostas grandes.** No portal, o browser chegou a descartar o corpo de uma resposta antes de o Playwright o ler: foi o conteúdo da Resolução do Conselho de Ministros 136/2024, com 10 486 585 bytes. O browser só guarda os corpos até um limite de memória, que vale para cada sessão que observa a rede, e o Playwright usa os limites por omissão. Para não perder actos grandes, cada página tem também uma sessão CDP de reserva, com 100 MiB por resposta, que lê o corpo que o Playwright não conseguiu ler. É o mesmo corpo que a página recebeu: não há um segundo pedido ao portal.
+- **Actos que o portal não abre.** O portal pode devolver um acto vazio (Id 0) e mandar a página para `/dr/error`. Até agora, só aconteceu com o Acórdão do Supremo Tribunal de Justiça 1/2021. A tentativa fica `sem_dados`, com o erro «o portal devolveu o acto vazio (Id 0)», e à 3.ª o acto fica de lado.
+- **Endereços construídos.** Quando a página de resultados não traz a ligação de um acto (964 casos no índice), o scraper constrói o endereço com a regra das ligações do próprio portal, confirmada nas 11 003 ligações do índice: o tipo sem acentos e sem «do», «da», «de», «dos», «das» e «a», e do número só «N/AAAA». Com o resto do endereço errado, o portal manda para `/dr/error`, mesmo com o id certo.
 - **Estatísticas.** No fim de cada fase corre-se `ANALYZE`, para o SQLite escolher bem como fazer as consultas.
-- **Tempo.** Na prova de conceito, cada acto demorou em média 1,1 s a carregar; com a pausa de 20 s, são cerca de 21 s por acto. A recolha completa leva vários dias seguidos.
+- **Tempo.** Com a pausa de 20 s, cada acto leva cerca de 21,5 s: 650 actos levam cerca de 3 h 53 min. A recolha corre por noites, numa execução de `--maximo 650` de cada vez.
 
 </details>
 
@@ -170,11 +187,12 @@ ORDER BY ano, actos DESC;
 ```
 
 > [!IMPORTANT]
-> A base e a pasta `bruto/` não estão no repositório, porque vão ter vários GB. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada.
+> A base e a pasta `bruto/` não estão no repositório, porque são grandes: com 1 318 actos, a base tinha 99 MiB e `bruto/` 118 MiB, o que dá perto de 2 GB no fim da recolha. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada.
 
 ## Boa conduta com o portal
 
 - ⏱️ Uma página a cada **20 s**, e 20 s também entre os passos de cada pesquisa. É uma precaução: na prova de conceito, o portal não bloqueou a recolha.
+- 🌙 A recolha corre por noites, em execuções de cerca de 4 h, e não vários dias seguidos.
 - 🪪 O scraper identifica-se com um User-Agent de investigação académica, com contacto.
 - 💾 As respostas ficam guardadas em bruto, para não ser preciso pedir o mesmo acto duas vezes.
 - Projecto académico, sem ligação à Imprensa Nacional-Casa da Moeda (INCM), que publica o Diário da República.
