@@ -225,7 +225,9 @@ def segmentar_ato(ato: dict, max_palavras: int = MAX_PALAVRAS_PASSAGEM, contagem
     """
     Segmenta um ato recolhido em lista de passagens estruturadas.
 
-    Parâmetros: o ato (JSON recolhido do portal), o limite de palavras por passagem e,
+    Parâmetros: o ato, no formato do dicionário que o poc_scraper_dr.py monta a partir das
+    respostas do portal (chaves texto, texto_formatado, titulo, sumario, has_direito_ue,
+    tipo_diploma, ...; não é uma linha da base), o limite de palavras por passagem e,
     opcionalmente, um dicionário onde se acumula o número de números de artigo
     descartados por não terem conteúdo (chave «numeros_vazios»).
     Devolve uma lista de passagens com metadados, incluindo a secção e o anexo.

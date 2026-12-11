@@ -5,7 +5,7 @@
 -- Cria a base dr_2020_2026.sqlite, em três camadas:
 --   1. Recolha, o que veio do portal:
 --      consultas, indice, consultas_actos, actos, textos, tentativas
---   2. Segmentação, calculada por nós:
+--   2. Segmentação, calculada por nós (o segmentador ainda não grava nestas tabelas):
 --      versoes_segmentador, passagens
 --   3. Anotação e modelos:
 --      etiquetas, valores_etiqueta, anotadores, anotacoes, particoes,
@@ -143,7 +143,7 @@ CREATE TABLE IF NOT EXISTS textos (
     texto_html  TEXT                             -- TextoFormatado: o mesmo texto em HTML (o segmentador usa-o para as tabelas)
 );
 
--- Os actos e os textos recolhidos não se alteram. As passagens foram calculadas a partir
+-- Os actos e os textos recolhidos não se alteram. As passagens são calculadas a partir
 -- deles: para recolher um acto de novo é preciso apagá-lo e voltar a inseri-lo, e a base
 -- só o deixa apagar enquanto não tiver passagens.
 CREATE TRIGGER IF NOT EXISTS actos_imutaveis

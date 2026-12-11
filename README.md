@@ -92,7 +92,7 @@ Ponto da situação a 11 de Dezembro de 2026:
 | [`scraper_dr.py`](scraper_dr.py) | O scraper: índice, piloto, recolha e estado |
 | [`esquema_dr_2020_2026.sql`](esquema_dr_2020_2026.sql) | Esquema da base; cada campo está comentado no próprio ficheiro |
 | [`esquema_dr_2020_2026.mmd`](esquema_dr_2020_2026.mmd) · [`.png`](esquema_dr_2020_2026.png) | Diagrama entidade-relação, em Mermaid e em imagem |
-| [`segmentador.py`](segmentador.py) | Parte o texto de cada acto em passagens: preâmbulo, articulado, tabelas e anexos |
+| [`segmentador.py`](segmentador.py) | Parte o texto de cada acto em passagens: preâmbulo, articulado, tabelas e anexos. Ainda não corre sobre a base: só foi usado na prova de conceito |
 | [`poc_scraper_dr.py`](poc_scraper_dr.py) | Scraper da prova de conceito, guardado só como referência |
 | [`inspecionar_portal.py`](inspecionar_portal.py) | Exploração inicial da estrutura do portal |
 | [`requirements.txt`](requirements.txt) | Dependências |
@@ -162,7 +162,7 @@ A base tem três camadas:
 | Camada | Tabelas |
 |---|---|
 | **1. Recolha**: o que veio do portal | `consultas`, `indice`, `consultas_actos`, `actos`, `textos`, `tentativas` |
-| **2. Segmentação**: calculada por nós | `versoes_segmentador`, `passagens` |
+| **2. Segmentação**: calculada por nós (o segmentador ainda não grava nestas tabelas) | `versoes_segmentador`, `passagens` |
 | **3. Anotação e modelos** | `etiquetas`, `valores_etiqueta`, `anotadores`, `anotacoes`, `particoes`, `amostras`, `amostras_passagens`, `modelos`, `modelos_etiquetas`, `previsoes` |
 
 E quatro vistas: `v_actos_por_recolher` (a lista de trabalho do scraper), `v_passagens_em_uso`, `v_anotacoes_em_uso` e `v_anotacoes_por_rever`.
