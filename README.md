@@ -63,27 +63,27 @@ O portal [diariodarepublica.pt](https://diariodarepublica.pt) é uma aplicação
 
 ## Estado do projecto
 
-Ponto da situação a 11 de Dezembro de 2026:
+Ponto da situação a 12 de Dezembro de 2026:
 
 - [x] Esquema da base: 18 tabelas, 16 índices, 4 vistas e 3 gatilhos
 - [x] Scraper escrito e testado sem pedidos ao portal, com respostas simuladas a partir da prova de conceito
 - [x] Índice de Janeiro de 2020 a Novembro de 2026: 83 meses e 11 967 actos
 - [x] Piloto com 3 actos de cada ano: 21 actos, todos com texto
-- [ ] Recolha completa, feita por noites: 1 318 de 11 967 actos recolhidos
+- [ ] Recolha completa, feita por noites: 2 967 de 11 967 actos recolhidos
 - [ ] Índice e recolha de Dezembro de 2026, a partir de 1 de Janeiro de 2027
 - [ ] Segmentação a partir da base
 - [ ] Anotação com LLMs e classificador clássico
 
 | Ano | Actos no índice | Recolhidos |
 |---|---:|---:|
-| 2020 | 1 485 | 171 |
-| 2021 | 1 968 | 228 |
-| 2022 | 1 388 | 167 |
-| 2023 | 1 741 | 182 |
-| 2024 | 1 550 | 162 |
-| 2025 | 1 690 | 189 |
-| 2026 (até Novembro) | 2 145 | 219 |
-| **Total** | **11 967** | **1 318** |
+| 2020 | 1 485 | 364 |
+| 2021 | 1 968 | 492 |
+| 2022 | 1 388 | 381 |
+| 2023 | 1 741 | 443 |
+| 2024 | 1 550 | 371 |
+| 2025 | 1 690 | 411 |
+| 2026 (até Novembro) | 2 145 | 505 |
+| **Total** | **11 967** | **2 967** |
 
 ## Estrutura do repositório
 

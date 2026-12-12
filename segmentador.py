@@ -6,13 +6,19 @@ Implementa as regras do desenho metodológico:
 - Segmentação por número de artigo (mantendo alíneas ligadas ao número) ou artigo completo;
 - Injeção de epígrafe/cabeçalho do artigo para preservar contexto;
 - Divisão de passagens > 450 palavras em janelas com preservação do cabeçalho
-  (as tabelas são partidas por linhas, repetindo a primeira linha como cabeçalho);
+  (as tabelas são partidas por linhas, repetindo a primeira linha como cabeçalho; no
+  preâmbulo e no fecho o primeiro parágrafo não se repete, porque não introduz os seguintes);
 - Sinalização auxiliar de normas alteradoras/revogatórias e transposições europeias,
   na grafia anterior e posterior ao Acordo Ortográfico («Directiva» e «Diretiva»);
 - Identificação dos anexos: os artigos de um anexo que republica um diploma anterior
   vão para a secção «republicacao», para não contarem como fluxo novo; os de outros
   anexos (regulamentos, estatutos) ficam no articulado, com o anexo indicado;
-- Descarte dos números que um ato alterador reproduz só como «[…]» ou «[Revogado.]».
+- Descarte dos números que um ato alterador reproduz só como «[…]» ou «[Revogado.]»;
+- Parte dispositiva dos actos sem artigos (resoluções, decretos do Presidente da República,
+  portarias antigas com «1.º»): depois da fórmula que a abre («o Conselho de Ministros
+  resolve:», «manda o Governo ... o seguinte:»), cada ponto, com as alíneas, é uma passagem
+  do articulado, como um número de artigo; a assinatura e os anexos sem artigos vão para o
+  fecho. Os acórdãos, os avisos e as declarações de rectificação ficam no preâmbulo.
 """
 
 import re
@@ -68,6 +74,30 @@ RE_LINHA_VAZIA = re.compile(
     r"[\s.,;:…»”\"']*$",
     re.IGNORECASE,
 )
+
+# Parte dispositiva dos actos sem artigos.
+# Fórmula que a abre: «o Conselho de Ministros resolve:», «decreta o seguinte:», «manda o
+# Governo ... o seguinte:», «declara-se ...:». Tem de acabar em dois pontos; a única excepção é
+# a resolução de um só parágrafo («A Assembleia da República resolve, nos termos ...,
+# suspender ...»), em que o próprio parágrafo é a parte dispositiva.
+RE_FORMULA_DISPOSITIVA = re.compile(
+    r"\b(resolve|resolvem|decreta|manda o Governo|declara-se|declara|determina-se|delibera)\b",
+    re.IGNORECASE,
+)
+RE_RESOLVE_SEM_DOIS_PONTOS = re.compile(r"\bresolve\b,?\s+nos termos", re.IGNORECASE)
+# Pontos no formato antigo das portarias: «1.º É criada ...», ou «1.º» sozinho numa linha.
+RE_NUMERO_ORDINAL = re.compile(r"^\s*(\d+)\.?\s*º\s*(.*)$")
+# Fechos destes actos que RE_ASSINATURA_OU_FIM não apanha.
+RE_FECHO_EXTRA = re.compile(
+    r"^(Presidência do Conselho de Ministros\b|Aprovad[ao]\s+(em|pela)\b|"
+    r"Assembleia da República,\s+\d|Secretaria-Geral\b|Palácio de Belém\b)",
+    re.IGNORECASE,
+)
+# Tipos sem parte dispositiva a separar: o texto fica todo no preâmbulo. As declarações de
+# rectificação corrigem o texto de outro acto («onde se lê ... deve ler-se ...»): não criam
+# obrigações novas, e separá-las contaria outra vez as do acto corrigido. Nos títulos de 2006
+# aparece «Rectificação», com c, e em 2026 «Retificação»: ficam as duas grafias.
+TIPOS_SEM_PARTE_DISPOSITIVA = ("Acórdão", "Aviso", "Declaração de Retificação", "Declaração de Rectificação")
 
 
 def _linhas_da_tabela(tabela) -> list[str]:
@@ -184,8 +214,19 @@ def _partir_texto_longo(cabecalho: str, texto: str, max_palavras: int) -> list[s
     return partes
 
 
-def _dividir_janela(cabecalho: str, blocos_texto: list[str], max_palavras: int) -> list[str]:
-    """Divide uma unidade longa (> max_palavras) mantendo o cabeçalho contextual."""
+def _dividir_janela(cabecalho: str, blocos_texto: list[str], max_palavras: int,
+                    repetir_introducao: bool = True) -> list[str]:
+    """
+    Divide uma unidade longa (> max_palavras) em janelas, mantendo o cabeçalho contextual.
+
+    Parâmetros: o cabeçalho que abre cada janela, os blocos de texto da unidade por ordem, o
+    limite de palavras por janela e repetir_introducao. Com repetir_introducao, o primeiro
+    bloco, se tiver até 150 palavras, repete-se no início de cada janela: é o corpo de um
+    número que introduz as alíneas («1 - O pedido é instruído com:») ou a primeira linha de
+    uma tabela. No preâmbulo e no fecho passa-se False, porque aí o primeiro parágrafo não
+    introduz os seguintes e repeti-lo só duplicaria texto.
+    Devolve a lista dos textos das janelas (uma só, se a unidade couber no limite).
+    """
     if not blocos_texto:
         return []
     completo = f"{cabecalho}\n" + "\n".join(blocos_texto) if cabecalho else "\n".join(blocos_texto)
@@ -193,8 +234,9 @@ def _dividir_janela(cabecalho: str, blocos_texto: list[str], max_palavras: int) 
         return [completo]
 
     chunks = []
-    # Só usar a primeira linha como prefixo repetido se for uma introdução curta (< 150 palavras)
-    usar_intro = len(blocos_texto) > 1 and _contar_palavras(blocos_texto[0]) <= 150
+    # Só repetir o primeiro bloco se for pedido e for uma introdução curta (até 150 palavras)
+    usar_intro = (repetir_introducao and len(blocos_texto) > 1
+                  and _contar_palavras(blocos_texto[0]) <= 150)
     intro = blocos_texto[0] if usar_intro else ""
     prefixo_base = f"{cabecalho}\n{intro}".strip() if cabecalho and intro else cabecalho
     palavras_base = _contar_palavras(prefixo_base)
@@ -221,6 +263,70 @@ def _dividir_janela(cabecalho: str, blocos_texto: list[str], max_palavras: int) 
     return chunks
 
 
+def _separar_parte_dispositiva(linhas: list[str], tipo: str,
+                               tem_artigos: bool) -> tuple[list[str], list[str], list[str]]:
+    """
+    Separa as linhas do preâmbulo em preâmbulo, parte dispositiva e fecho.
+
+    Parâmetros: as linhas que o segmentador pôs no preâmbulo (num acto sem artigos, o texto
+    todo), o tipo do acto e se o acto tem artigos.
+    Devolve (preâmbulo, parte dispositiva, fecho). A parte dispositiva começa depois da
+    fórmula (RE_FORMULA_DISPOSITIVA) e acaba na assinatura ou no primeiro anexo. Devolve as
+    linhas todas como preâmbulo quando não há fórmula, quando o tipo não tem parte dispositiva
+    (TIPOS_SEM_PARTE_DISPOSITIVA), ou quando o acto tem artigos e entre a fórmula e o primeiro
+    artigo só há títulos («CAPÍTULO I»), sem pontos numerados.
+    """
+    if any(tipo.startswith(t) for t in TIPOS_SEM_PARTE_DISPOSITIVA):
+        return linhas, [], []
+    inicio = None
+    for i, linha in enumerate(linhas):
+        if RE_FORMULA_DISPOSITIVA.search(linha) and linha.rstrip().endswith(":"):
+            inicio = i + 1
+            break
+        if RE_RESOLVE_SEM_DOIS_PONTOS.search(linha):
+            inicio = i
+            break
+    if inicio is None:
+        return linhas, [], []
+    fim = len(linhas)
+    for j in range(inicio, len(linhas)):
+        if RE_ASSINATURA_OU_FIM.match(linhas[j]) or RE_FECHO_EXTRA.match(linhas[j]):
+            fim = j
+            break
+    tem_pontos = any(RE_NUMERO.match(linha) or RE_NUMERO_ORDINAL.match(linha)
+                     for linha in linhas[inicio:fim])
+    if tem_artigos and not tem_pontos:
+        return linhas, [], []
+    return linhas[:inicio], linhas[inicio:fim], linhas[fim:]
+
+
+def _agrupar_pontos(linhas: list[str]) -> list[dict]:
+    """
+    Agrupa as linhas da parte dispositiva por ponto, cada um com as suas alíneas.
+
+    Parâmetros: as linhas da parte dispositiva, por ordem. Um ponto começa numa linha «1 - …»
+    ou, nas portarias antigas, «1.º …»; as linhas antes do primeiro ponto (ou todas, se não
+    houver pontos) formam um grupo sem número.
+    Devolve a lista de grupos, cada um com o número do ponto («num», vazio se não tiver) e as
+    suas linhas («linhas»).
+    """
+    grupos = []
+    atual = None
+    for linha in linhas:
+        m_ponto = RE_NUMERO.match(linha) or RE_NUMERO_ORDINAL.match(linha)
+        if m_ponto:
+            if atual is not None:
+                grupos.append(atual)
+            atual = {"num": m_ponto.group(1), "linhas": [linha]}
+        elif atual is None:
+            atual = {"num": "", "linhas": [linha]}
+        else:
+            atual["linhas"].append(linha)
+    if atual is not None:
+        grupos.append(atual)
+    return grupos
+
+
 def segmentar_ato(ato: dict, max_palavras: int = MAX_PALAVRAS_PASSAGEM, contagem: dict | None = None) -> list[dict]:
     """
     Segmenta um ato recolhido em lista de passagens estruturadas.
@@ -228,8 +334,8 @@ def segmentar_ato(ato: dict, max_palavras: int = MAX_PALAVRAS_PASSAGEM, contagem
     Parâmetros: o ato, no formato do dicionário que o poc_scraper_dr.py monta a partir das
     respostas do portal (chaves texto, texto_formatado, titulo, sumario, has_direito_ue,
     tipo_diploma, ...; não é uma linha da base), o limite de palavras por passagem e,
-    opcionalmente, um dicionário onde se acumula o número de números de artigo
-    descartados por não terem conteúdo (chave «numeros_vazios»).
+    opcionalmente, um dicionário onde se acumula o número de números de artigo (e de
+    pontos da parte dispositiva) descartados por não terem conteúdo (chave «numeros_vazios»).
     Devolve uma lista de passagens com metadados, incluindo a secção e o anexo.
     """
     blocos = _extrair_blocos_html(ato.get("texto_formatado", ""), ato.get("texto", ""))
@@ -358,11 +464,31 @@ def segmentar_ato(ato: dict, max_palavras: int = MAX_PALAVRAS_PASSAGEM, contagem
         artigos.append(artigo_atual)
     _marcar_republicacoes(anexos, [art for art in artigos if art["anexo"] is None])
 
-    # Emitir preâmbulo (em blocos <= max_palavras)
+    # Separar do preâmbulo a parte dispositiva dos actos sem artigos e o fecho que vem a seguir
+    preambulo_linhas, linhas_dispositivas, fecho_do_preambulo = _separar_parte_dispositiva(
+        preambulo_linhas, ato.get("tipo_diploma", "") or "", bool(artigos))
+    fecho_linhas = fecho_do_preambulo + fecho_linhas
+
+    # Emitir preâmbulo (em blocos <= max_palavras, sem repetir o primeiro parágrafo)
     if preambulo_linhas:
         cab_pre = f"[{titulo} — Preâmbulo]" if titulo else "[Preâmbulo]"
-        for chunk in _dividir_janela(cab_pre, preambulo_linhas, max_palavras):
+        for chunk in _dividir_janela(cab_pre, preambulo_linhas, max_palavras, repetir_introducao=False):
             registar("preambulo", "", "", "", chunk)
+
+    # Emitir a parte dispositiva por pontos, como os números de um artigo, com o título do acto
+    # como cabeçalho
+    if linhas_dispositivas:
+        cab_disp = f"[{titulo}]" if titulo else "[Parte dispositiva]"
+        for grp in _agrupar_pontos(linhas_dispositivas):
+            if _numero_vazio(grp["linhas"]):
+                # Ponto que uma resolução alteradora só reproduz como «[…]» ou «[Revogado.]».
+                if contagem is not None:
+                    contagem["numeros_vazios"] = contagem.get("numeros_vazios", 0) + 1
+                continue
+            num_rot = f"n.º {grp['num']}" if grp["num"] else ""
+            cab = f"{cab_disp} ({num_rot})" if num_rot else cab_disp
+            for chunk in _dividir_janela(cab, grp["linhas"], max_palavras):
+                registar("articulado", "", "", num_rot, chunk)
 
     # Emitir cada artigo segmentado por número (ou artigo completo se sem números)
     for art in artigos:
@@ -410,7 +536,7 @@ def segmentar_ato(ato: dict, max_palavras: int = MAX_PALAVRAS_PASSAGEM, contagem
 
     if fecho_linhas:
         cab_fecho = f"[{titulo} — Assinaturas/Anexo]" if titulo else "[Assinaturas/Anexo]"
-        for chunk in _dividir_janela(cab_fecho, fecho_linhas, max_palavras):
+        for chunk in _dividir_janela(cab_fecho, fecho_linhas, max_palavras, repetir_introducao=False):
             registar("assinatura_ou_anexo", "", "", "", chunk)
 
     return passagens
