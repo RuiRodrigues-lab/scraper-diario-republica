@@ -90,6 +90,7 @@ Ponto da situação a 11 de Dezembro de 2026:
 | Ficheiro | O que é |
 |---|---|
 | [`scraper_dr.py`](scraper_dr.py) | O scraper: índice, piloto, recolha e estado |
+| [`verificar_base.py`](verificar_base.py) | Verifica a base e os ficheiros em bruto, só em leitura e sem pedidos ao portal. Corre-se depois de uma interrupção, como uma falha de luz, antes de voltar a recolher |
 | [`esquema_dr_2020_2026.sql`](esquema_dr_2020_2026.sql) | Esquema da base; cada campo está comentado no próprio ficheiro |
 | [`esquema_dr_2020_2026.mmd`](esquema_dr_2020_2026.mmd) · [`.png`](esquema_dr_2020_2026.png) | Diagrama entidade-relação, em Mermaid e em imagem |
 | [`segmentador.py`](segmentador.py) | Parte o texto de cada acto em passagens: preâmbulo, articulado, tabelas e anexos. Ainda não corre sobre a base: só foi usado na prova de conceito |
@@ -124,6 +125,10 @@ python scraper_dr.py recolha --maximo 650
 
 # Ponto da situação, sem pedidos ao portal
 python scraper_dr.py estado
+
+# Verificação da base e do bruto, só em leitura, depois de uma interrupção (por exemplo, uma falha de luz)
+python verificar_base.py
+python verificar_base.py --desde "2026-12-11 19:41:57"
 ```
 
 Se a base não existir, é criada a partir do esquema.
@@ -141,6 +146,7 @@ Se a base não existir, é criada a partir do esquema.
 <summary><b>Pormenores da recolha</b></summary>
 
 - **Retomável.** Com Ctrl+C, a recolha pára, fecha o browser e mantém o que já gravou. Ao correr de novo, continua onde ficou: o que já está na base não volta a ser pedido.
+- **Interrupções.** Cada acto é gravado numa só transacção, e o ficheiro em bruto é escrito com outro nome e só depois renomeado. Depois de uma interrupção que o scraper não controla, como uma falha de luz ou o PC a desligar-se, corre-se `verificar_base.py` antes de voltar a recolher. Com a recolha parada, abre a base só em leitura e verifica a integridade do ficheiro SQLite, as chaves estrangeiras, se cada acto tem texto e tentativa, e se cada ficheiro em bruto existe, tem o SHA-256 gravado na base e é JSON válido. Procura também ficheiros em bruto sem acto na base e ficheiros `.tmp` deixados a meio. Termina com o código 1 se encontrar algum problema. Foi escrito a partir da verificação feita depois de uma falha de luz a 11 de Dezembro de 2026, a meio de uma execução, que não encontrou estragos.
 - **Ordem aleatória, mas fixa.** A ordem depende só do id do acto e de uma semente (SHA-256), por isso uma recolha interrompida tem actos de todos os anos.
 - **Meses por acabar ficam de fora.** Dezembro de 2026 só entra no índice a partir de 1 de Janeiro de 2027.
 - **Falhas.** Cada tentativa fica registada na tabela `tentativas`. Depois de uma falha, a espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos) e o browser é reaberto; a recolha pára ao fim de 10 falhas seguidas. Um acto com 3 tentativas falhadas fica de lado e aparece no `estado`.

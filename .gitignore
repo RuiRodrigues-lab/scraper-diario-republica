@@ -1,12 +1,16 @@
 # Ficheiros desta pasta que não vão para o repositório.
 
-# A base SQLite e os ficheiros do modo WAL: são binários e vão chegar a vários GB.
+# A base SQLite e os ficheiros que o SQLite cria ao lado dela: -wal e -shm no modo WAL, e
+# -journal por momentos, quando a base é criada ou aberta noutro modo de diário.
+# São binários, e a base deve passar de 1 GB no fim da recolha.
 # O scraper_dr.py cria a base a partir do esquema quando ela não existe.
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+*.sqlite-journal
 
 # Respostas do portal guardadas em bruto pelo scraper (um ficheiro JSON por acto).
+# Também devem passar de 1 GB no fim da recolha.
 bruto/
 
 # Ambiente virtual e cache do Python.
