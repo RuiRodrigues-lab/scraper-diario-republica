@@ -20,3 +20,6 @@ __pycache__/
 # Notas de trabalho que ficam só nesta pasta.
 HANDOVER.txt
 claude.md
+
+# Script de backup da base e de bruto/ para outro disco: fica só nesta pasta.
+backup_dados.py
