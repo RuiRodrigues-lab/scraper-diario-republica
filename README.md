@@ -2,7 +2,7 @@
 
 # 📜 Scraper do Diário da República
 
-**Recolha dos actos da 1.ª série do Diário da República, de Janeiro de 2020 a Dezembro de 2026,<br/>
+**Recolha dos actos da 1.ª série do Diário da República, de Julho de 2006 a Dezembro de 2027,<br/>
 para uma base SQLite pronta para análise e classificação de texto.**
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
@@ -20,7 +20,7 @@ para uma base SQLite pronta para análise e classificação de texto.**
 
 Projecto da cadeira de **Programação para Ciência de Dados** (MCDE, ESCE, Universidade Politécnica de Setúbal).
 
-O objectivo é reunir numa só base de dados todos os actos publicados na 1.ª série do Diário da República entre 1 de Janeiro de 2020 e 31 de Dezembro de 2026 (leis, decretos-lei, portarias, resoluções e outros), com o texto integral e os metadados do portal. A base serve depois para:
+O objectivo é reunir numa só base de dados todos os actos publicados na 1.ª série do Diário da República entre 1 de Julho de 2006 e 31 de Dezembro de 2027 (leis, decretos-lei, portarias, resoluções e outros), com o texto integral e os metadados do portal. A base serve depois para:
 
 - 📊 **análise**: visualizações e séries temporais em Python, com pandas;
 - 🔎 **consulta** directa no DBeaver;
@@ -34,7 +34,7 @@ flowchart LR
     indice["① índice<br/>pesquisa avançada,<br/>mês a mês"]
     recolha["② recolha<br/>Playwright + Edge,<br/>uma página a cada 20 s"]
     bruto["🗂️ bruto/AAAA/MM/id_acto.json<br/>respostas do portal<br/>sem alterações"]
-    base[("🗄️ dr_2020_2026.sqlite")]
+    base[("🗄️ dr-1serie-2006_2027.sqlite")]
     seg["③ segmentação<br/>em passagens"]
     modelos["④ anotação com LLMs<br/>e classificador clássico"]
 
@@ -63,27 +63,31 @@ O portal [diariodarepublica.pt](https://diariodarepublica.pt) é uma aplicação
 
 ## Estado do projecto
 
-Ponto da situação a 13 de Dezembro de 2026:
+Ponto da situação a 15 de Dezembro de 2026:
 
 - [x] Esquema da base: 18 tabelas, 16 índices, 4 vistas e 3 gatilhos
 - [x] Scraper escrito e testado sem pedidos ao portal, com respostas simuladas a partir da prova de conceito
 - [x] Índice de Janeiro de 2020 a Novembro de 2026: 83 meses e 11 967 actos
 - [x] Piloto com 3 actos de cada ano: 21 actos, todos com texto
-- [ ] Recolha completa, feita por noites: 5 617 de 11 967 actos recolhidos
-- [ ] Índice e recolha de Dezembro de 2026, a partir de 1 de Janeiro de 2027
+- [x] Recolha de Janeiro de 2020 a Novembro de 2026: 11 963 de 11 967 actos, todos com texto
+- [x] Verificação da base e dos ficheiros em bruto com o `verificar_base.py`: nenhum problema
+- [ ] Alargamento a Julho de 2006, em grupos de 4 anos: 2016–2019, 2012–2015, 2008–2011 e Julho de 2006 a 2007
+- [ ] Índice e recolha de Dezembro de 2026, depois do alargamento a Julho de 2006
 - [ ] Segmentação a partir da base
 - [ ] Anotação com LLMs e classificador clássico
 
+Os 4 actos que faltam são de 2021, e o portal devolve-os vazios (Id 0): o Acórdão do Supremo Tribunal de Justiça 1/2021 e os Decretos do Presidente da República 17/2021, 19/2021 e 20/2021.
+
 | Ano | Actos no índice | Recolhidos |
 |---|---:|---:|
-| 2020 | 1 485 | 691 |
-| 2021 | 1 968 | 925 |
-| 2022 | 1 388 | 675 |
-| 2023 | 1 741 | 820 |
-| 2024 | 1 550 | 714 |
-| 2025 | 1 690 | 784 |
-| 2026 (até Novembro) | 2 145 | 1 008 |
-| **Total** | **11 967** | **5 617** |
+| 2020 | 1 485 | 1 485 |
+| 2021 | 1 968 | 1 964 |
+| 2022 | 1 388 | 1 388 |
+| 2023 | 1 741 | 1 741 |
+| 2024 | 1 550 | 1 550 |
+| 2025 | 1 690 | 1 690 |
+| 2026 (até Novembro) | 2 145 | 2 145 |
+| **Total** | **11 967** | **11 963** |
 
 ## Estrutura do repositório
 
@@ -91,8 +95,8 @@ Ponto da situação a 13 de Dezembro de 2026:
 |---|---|
 | [`scraper_dr.py`](scraper_dr.py) | O scraper: índice, piloto, recolha e estado |
 | [`verificar_base.py`](verificar_base.py) | Verifica a base e os ficheiros em bruto, só em leitura e sem pedidos ao portal. Corre-se depois de uma interrupção, como uma falha de luz, antes de voltar a recolher |
-| [`esquema_dr_2020_2026.sql`](esquema_dr_2020_2026.sql) | Esquema da base; cada campo está comentado no próprio ficheiro |
-| [`esquema_dr_2020_2026.mmd`](esquema_dr_2020_2026.mmd) · [`.png`](esquema_dr_2020_2026.png) | Diagrama entidade-relação, em Mermaid e em imagem |
+| [`esquema_dr-1serie-2006_2027.sql`](esquema_dr-1serie-2006_2027.sql) | Esquema da base; cada campo está comentado no próprio ficheiro |
+| [`esquema_dr-1serie-2006_2027.mmd`](esquema_dr-1serie-2006_2027.mmd) · [`.png`](esquema_dr-1serie-2006_2027.png) | Diagrama entidade-relação, em Mermaid e em imagem |
 | [`segmentador.py`](segmentador.py) | Parte o texto de cada acto em passagens: preâmbulo, articulado, tabelas e anexos. Ainda não corre sobre a base: só foi usado na prova de conceito |
 | [`poc_scraper_dr.py`](poc_scraper_dr.py) | Scraper da prova de conceito, guardado só como referência |
 | [`inspecionar_portal.py`](inspecionar_portal.py) | Exploração inicial da estrutura do portal |
@@ -114,7 +118,7 @@ O Playwright usa o Edge já instalado no Windows (`channel="msedge"`), por isso 
 ## Utilização
 
 ```powershell
-# ① Índice: pesquisa avançada da 1.ª série, um mês de cada vez
+# ① Índice: pesquisa avançada da 1.ª série, um mês de cada vez (--de e --ate são obrigatórios)
 python scraper_dr.py indice --de 2020-01 --ate 2026-12
 
 # Piloto: 3 actos de cada ano, para verificar os dados antes da recolha longa
@@ -135,9 +139,9 @@ Se a base não existir, é criada a partir do esquema.
 
 | Opção | Fase | Por omissão | Para que serve |
 |---|---|---|---|
-| `--base` | todas | `dr_2020_2026.sqlite` na pasta do script | ficheiro da base |
+| `--base` | todas | `dr-1serie-2006_2027.sqlite` na pasta do script | ficheiro da base |
 | `--pausa` | todas | `20` | segundos de pausa entre páginas do portal |
-| `--de`, `--ate` | indice | `2020-01`, `2026-12` | primeiro e último mês, no formato AAAA-MM |
+| `--de`, `--ate` | indice | obrigatórios | primeiro e último mês, no formato AAAA-MM; sem eles, o índice não corre |
 | `--limite-resultados` | indice | `200` | acima disto, o intervalo pesquisado é partido ao meio |
 | `--maximo` | recolha | sem limite | número máximo de actos a abrir nesta execução |
 | `--por-ano` | piloto | `3` | actos de cada ano |
@@ -151,8 +155,8 @@ Se a base não existir, é criada a partir do esquema.
 - **Meses por acabar ficam de fora.** Dezembro de 2026 só entra no índice a partir de 1 de Janeiro de 2027.
 - **Falhas.** Cada tentativa fica registada na tabela `tentativas`. Depois de uma falha, a espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos) e o browser é reaberto; a recolha pára ao fim de 10 falhas seguidas. Um acto com 3 tentativas falhadas fica de lado e aparece no `estado`.
 - **Browser reiniciado** a cada 500 actos e depois de cada falha.
-- **Respostas grandes.** No portal, o browser chegou a descartar o corpo de uma resposta antes de o Playwright o ler: foi o conteúdo da Resolução do Conselho de Ministros 136/2024, com 10 486 585 bytes. O browser só guarda os corpos até um limite de memória, que vale para cada sessão que observa a rede, e o Playwright usa os limites por omissão. Para não perder actos grandes, cada página tem também uma sessão CDP de reserva, com 100 MiB por resposta, que lê o corpo que o Playwright não conseguiu ler. É o mesmo corpo que a página recebeu: não há um segundo pedido ao portal.
-- **Actos que o portal não abre.** O portal pode devolver um acto vazio (Id 0) e mandar a página para `/dr/error`. Até agora, só aconteceu com o Acórdão do Supremo Tribunal de Justiça 1/2021. A tentativa fica `sem_dados`, com o erro «o portal devolveu o acto vazio (Id 0)», e à 3.ª o acto fica de lado.
+- **Respostas grandes.** No portal, o browser chegou a descartar o corpo de uma resposta antes de o Playwright o ler: foi o conteúdo da Resolução do Conselho de Ministros 136/2024, com 10 486 585 bytes. O browser só guarda os corpos até um limite de memória, que vale para cada sessão que observa a rede, e o Playwright usa os limites por omissão. Para não perder actos grandes, cada página tem também uma sessão CDP de reserva, com 100 MiB por resposta, que lê o corpo que o Playwright não conseguiu ler. É o mesmo corpo que a página recebeu: não há um segundo pedido ao portal. O maior corpo lido até agora pela sessão de reserva tem 48 508 717 caracteres.
+- **Actos que o portal não abre.** O portal pode devolver um acto vazio (Id 0) e mandar a página para `/dr/error`. Aconteceu com 4 actos de 2021: o Acórdão do Supremo Tribunal de Justiça 1/2021 e os Decretos do Presidente da República 17/2021, 19/2021 e 20/2021. A tentativa fica `sem_dados`, com o erro «o portal devolveu o acto vazio (Id 0)», e à 3.ª o acto fica de lado.
 - **Endereços construídos.** Quando a página de resultados não traz a ligação de um acto (964 casos no índice), o scraper constrói o endereço com a regra das ligações do próprio portal, confirmada nas 11 003 ligações do índice: o tipo sem acentos e sem «do», «da», «de», «dos», «das» e «a», e do número só «N/AAAA». Com o resto do endereço errado, o portal manda para `/dr/error`, mesmo com o id certo.
 - **Estatísticas.** No fim de cada fase corre-se `ANALYZE`, para o SQLite escolher bem como fazer as consultas.
 - **Tempo.** Com a pausa de 20 s, cada acto leva cerca de 21,5 s: 650 actos levam cerca de 3 h 53 min. A recolha corre por noites, numa execução de `--maximo 650` de cada vez.
@@ -161,7 +165,7 @@ Se a base não existir, é criada a partir do esquema.
 
 ## A base de dados
 
-![Diagrama entidade-relação da base](esquema_dr_2020_2026.png)
+![Diagrama entidade-relação da base](esquema_dr-1serie-2006_2027.png)
 
 A base tem três camadas:
 
@@ -193,7 +197,7 @@ ORDER BY ano, actos DESC;
 ```
 
 > [!IMPORTANT]
-> A base e a pasta `bruto/` não estão no repositório, porque são grandes: com 1 318 actos, a base tinha 99 MiB e `bruto/` 118 MiB, o que dá perto de 2 GB no fim da recolha. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada.
+> A base e a pasta `bruto/` não estão no repositório, porque são grandes: com os 11 963 actos de 2020 a 2026, a base tem 960 MiB e `bruto/` 1 182 MiB. Com os anos de 2006 a 2019, devem chegar a cerca de 6,6 a 8,1 GB no total. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada.
 
 ## Boa conduta com o portal
 

@@ -1,8 +1,8 @@
 -- ============================================================================
--- Base de dados da 1.ª série do Diário da República, Janeiro de 2020 a Dezembro de 2026
--- Ficheiro: esquema_dr_2020_2026.sql (SQLite 3)
+-- Base de dados da 1.ª série do Diário da República, Julho de 2006 a Dezembro de 2027
+-- Ficheiro: esquema_dr-1serie-2006_2027.sql (SQLite 3)
 --
--- Cria a base dr_2020_2026.sqlite, em três camadas:
+-- Cria a base dr-1serie-2006_2027.sqlite, em três camadas:
 --   1. Recolha, o que veio do portal:
 --      consultas, indice, consultas_actos, actos, textos, tentativas
 --   2. Segmentação, calculada por nós (o segmentador ainda não grava nestas tabelas):
@@ -36,8 +36,8 @@
 --
 -- Pode correr-se mais de uma vez: só cria o que ainda não existe.
 -- Em Python:
---   ligacao = sqlite3.connect("dr_2020_2026.sqlite")
---   ligacao.executescript(Path("esquema_dr_2020_2026.sql").read_text(encoding="utf-8"))
+--   ligacao = sqlite3.connect("dr-1serie-2006_2027.sqlite")
+--   ligacao.executescript(Path("esquema_dr-1serie-2006_2027.sql").read_text(encoding="utf-8"))
 -- ============================================================================
 
 -- Permite consultar a base no DBeaver enquanto a recolha escreve. Fica gravado na base.

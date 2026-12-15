@@ -1,5 +1,5 @@
 """
-Verificação da base dr_2020_2026.sqlite e dos ficheiros em bruto, sem pedidos ao portal.
+Verificação da base dr-1serie-2006_2027.sqlite e dos ficheiros em bruto, sem pedidos ao portal.
 
 Serve para ver se houve estragos depois de uma interrupção que o scraper não controla (uma falha
 de luz, o PC a desligar-se, o programa morto a meio) e antes de voltar a correr a recolha. Foi
@@ -221,7 +221,7 @@ def main():
         description="Verifica a base e os ficheiros em bruto, só em leitura e sem pedidos ao portal."
     )
     analisador.add_argument("--base", type=Path, default=BASE_POR_OMISSAO,
-                            help="ficheiro da base (omisso: dr_2020_2026.sqlite nesta pasta)")
+                            help="ficheiro da base (omisso: dr-1serie-2006_2027.sqlite nesta pasta)")
     analisador.add_argument("--desde", type=momento_valido, default=None,
                             help="mostrar as tentativas a partir deste momento, AAAA-MM-DD HH:MM:SS")
     argumentos = analisador.parse_args()

@@ -1,9 +1,9 @@
 """
-Recolha da 1.ª série do Diário da República, de Janeiro de 2020 a Dezembro de 2026.
+Recolha da 1.ª série do Diário da República, de Julho de 2006 a Dezembro de 2027.
 
 O programa pesquisa no portal diariodarepublica.pt os actos publicados na 1.ª série, abre a
-página de cada um e grava-os na base SQLite dr_2020_2026.sqlite (esquema em
-esquema_dr_2020_2026.sql). As respostas do portal ficam também guardadas sem alterações em
+página de cada um e grava-os na base SQLite dr-1serie-2006_2027.sqlite (esquema em
+esquema_dr-1serie-2006_2027.sql). As respostas do portal ficam também guardadas sem alterações em
 bruto/AAAA/MM/<id_acto>.json, na pasta da base: para extrair outro campo mais tarde não é
 preciso voltar ao portal.
 
@@ -20,6 +20,8 @@ Fases (o primeiro argumento escolhe a fase):
            mês falhado, espera 1 e depois 5 minutos e reabre o browser; ao fim de 3 meses
            falhados seguidos, o índice pára.
            Os meses já pesquisados e os que ainda não acabaram ficam de fora.
+           O primeiro e o último mês (--de e --ate) são obrigatórios: não há período por
+           omissão, para nenhum mês ser indexado sem ter sido pedido.
   recolha  Abre cada acto do índice que ainda não está na tabela actos (vista
            v_actos_por_recolher) e grava o ficheiro em bruto e as linhas de actos, textos e
            tentativas. A ordem é aleatória, mas fixa: depende só do id do acto e da semente,
@@ -61,8 +63,8 @@ from pathlib import Path
 URL_BASE = "https://diariodarepublica.pt"
 USER_AGENT = "ESCE-IPS-Academic-Research/1.0 (130322017@estudantes.ips.pt)"
 PASTA = Path(__file__).parent
-BASE_POR_OMISSAO = PASTA / "dr_2020_2026.sqlite"
-ESQUEMA = PASTA / "esquema_dr_2020_2026.sql"
+BASE_POR_OMISSAO = PASTA / "dr-1serie-2006_2027.sqlite"
+ESQUEMA = PASTA / "esquema_dr-1serie-2006_2027.sql"
 TABELAS_NECESSARIAS = ("consultas", "indice", "consultas_actos", "actos", "textos", "tentativas")
 
 # Índice
@@ -103,7 +105,7 @@ def abrir_base(caminho: Path) -> sqlite3.Connection:
     """
     Abre a base de dados e activa as chaves estrangeiras.
 
-    Se o ficheiro não existir, cria a base a partir do esquema_dr_2020_2026.sql.
+    Se o ficheiro não existir, cria a base a partir do esquema_dr-1serie-2006_2027.sql.
 
     Parâmetros:
         caminho: ficheiro da base SQLite.
@@ -1240,20 +1242,25 @@ def correr_recolha(argumentos) -> None:
 def main():
     """Lê os argumentos e corre a fase pedida."""
     analisador = argparse.ArgumentParser(
-        description="Recolha da 1.ª série do Diário da República para a base dr_2020_2026.sqlite."
+        description="Recolha da 1.ª série do Diário da República para a base dr-1serie-2006_2027.sqlite."
     )
     analisador.add_argument("fase", choices=["indice", "recolha", "piloto", "estado"], help="fase a correr")
     analisador.add_argument("--base", type=Path, default=BASE_POR_OMISSAO,
-                            help="ficheiro da base (omisso: dr_2020_2026.sqlite nesta pasta)")
+                            help="ficheiro da base (omisso: dr-1serie-2006_2027.sqlite nesta pasta)")
     analisador.add_argument("--pausa", type=float, default=PAUSA_ENTRE_PAGINAS_S,
                             help="segundos de pausa entre páginas do portal (omisso: 20, por precaução)")
-    analisador.add_argument("--de", type=mes_valido, default="2020-01", help="índice: primeiro mês, AAAA-MM")
-    analisador.add_argument("--ate", type=mes_valido, default="2026-12", help="índice: último mês, AAAA-MM")
+    analisador.add_argument("--de", type=mes_valido, default=None,
+                            help="índice (obrigatório): primeiro mês, AAAA-MM")
+    analisador.add_argument("--ate", type=mes_valido, default=None,
+                            help="índice (obrigatório): último mês, AAAA-MM")
     analisador.add_argument("--limite-resultados", type=int, default=RESULTADOS_POR_PAGINA,
                             help="índice: resultados máximos por consulta; acima disto o intervalo é partido")
     analisador.add_argument("--maximo", type=int, default=None, help="recolha: máximo de actos a abrir nesta execução")
     analisador.add_argument("--por-ano", type=int, default=3, help="piloto: actos de cada ano")
     argumentos = analisador.parse_args()
+    if argumentos.fase == "indice" and (argumentos.de is None or argumentos.ate is None):
+        # Antes de abrir a base: sem período, o índice não corre.
+        analisador.error("o índice precisa de --de e --ate (por exemplo --de 2016-01 --ate 2019-12)")
 
     if argumentos.fase == "indice":
         correr_indice(argumentos)
