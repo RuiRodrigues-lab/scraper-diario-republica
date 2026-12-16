@@ -32,7 +32,7 @@ O objectivo é reunir numa só base de dados todos os actos publicados na 1.ª s
 flowchart LR
     portal["🌐 diariodarepublica.pt"]
     indice["① índice<br/>pesquisa avançada,<br/>mês a mês"]
-    recolha["② recolha<br/>Playwright + Edge,<br/>uma página a cada 20 s"]
+    recolha["② recolha<br/>Playwright + Edge,<br/>uma página a cada 15 a 20 s"]
     bruto["🗂️ bruto/AAAA/MM/id_acto.json<br/>respostas do portal<br/>sem alterações"]
     base[("🗄️ dr-1serie-2006_2027.sqlite")]
     seg["③ segmentação<br/>em passagens"]
@@ -63,7 +63,7 @@ O portal [diariodarepublica.pt](https://diariodarepublica.pt) é uma aplicação
 
 ## Estado do projecto
 
-Ponto da situação a 15 de Dezembro de 2026:
+Ponto da situação a 16 de Dezembro de 2026:
 
 - [x] Esquema da base: 18 tabelas, 16 índices, 4 vistas e 3 gatilhos
 - [x] Scraper escrito e testado sem pedidos ao portal, com respostas simuladas a partir da prova de conceito
@@ -71,15 +71,22 @@ Ponto da situação a 15 de Dezembro de 2026:
 - [x] Piloto com 3 actos de cada ano: 21 actos, todos com texto
 - [x] Recolha de Janeiro de 2020 a Novembro de 2026: 11 963 de 11 967 actos, todos com texto
 - [x] Verificação da base e dos ficheiros em bruto com o `verificar_base.py`: nenhum problema
-- [ ] Alargamento a Julho de 2006, em grupos de 4 anos: 2016–2019, 2012–2015, 2008–2011 e Julho de 2006 a 2007
+- [x] Índice de 2016 a 2019, o primeiro grupo do alargamento a Julho de 2006: 48 meses e 6 738 actos
+- [x] Piloto de 2016 a 2019: 12 actos, todos com texto; campos e endereços construídos verificados, sem problemas
+- [ ] Recolha de 2016 a 2019: 2 912 de 6 738 actos, todos com texto (em curso)
+- [ ] Resto do alargamento a Julho de 2006, em grupos de 4 anos: 2012–2015, 2008–2011 e Julho de 2006 a 2007
 - [ ] Índice e recolha de Dezembro de 2026, depois do alargamento a Julho de 2006
 - [ ] Segmentação a partir da base
 - [ ] Anotação com LLMs e classificador clássico
 
-Os 4 actos que faltam são de 2021, e o portal devolve-os vazios (Id 0): o Acórdão do Supremo Tribunal de Justiça 1/2021 e os Decretos do Presidente da República 17/2021, 19/2021 e 20/2021.
+De 2020 a 2026 faltam 4 actos, todos de 2021, que o portal devolve vazios (Id 0): o Acórdão do Supremo Tribunal de Justiça 1/2021 e os Decretos do Presidente da República 17/2021, 19/2021 e 20/2021.
 
 | Ano | Actos no índice | Recolhidos |
 |---|---:|---:|
+| 2016 | 1 467 | 630 |
+| 2017 | 1 832 | 764 |
+| 2018 | 1 663 | 755 |
+| 2019 | 1 776 | 763 |
 | 2020 | 1 485 | 1 485 |
 | 2021 | 1 968 | 1 964 |
 | 2022 | 1 388 | 1 388 |
@@ -87,7 +94,7 @@ Os 4 actos que faltam são de 2021, e o portal devolve-os vazios (Id 0): o Acór
 | 2024 | 1 550 | 1 550 |
 | 2025 | 1 690 | 1 690 |
 | 2026 (até Novembro) | 2 145 | 2 145 |
-| **Total** | **11 967** | **11 963** |
+| **Total** | **18 705** | **14 875** |
 
 ## Estrutura do repositório
 
@@ -157,9 +164,9 @@ Se a base não existir, é criada a partir do esquema.
 - **Browser reiniciado** a cada 500 actos e depois de cada falha.
 - **Respostas grandes.** No portal, o browser chegou a descartar o corpo de uma resposta antes de o Playwright o ler: foi o conteúdo da Resolução do Conselho de Ministros 136/2024, com 10 486 585 bytes. O browser só guarda os corpos até um limite de memória, que vale para cada sessão que observa a rede, e o Playwright usa os limites por omissão. Para não perder actos grandes, cada página tem também uma sessão CDP de reserva, com 100 MiB por resposta, que lê o corpo que o Playwright não conseguiu ler. É o mesmo corpo que a página recebeu: não há um segundo pedido ao portal. O maior corpo lido até agora pela sessão de reserva tem 48 508 717 caracteres.
 - **Actos que o portal não abre.** O portal pode devolver um acto vazio (Id 0) e mandar a página para `/dr/error`. Aconteceu com 4 actos de 2021: o Acórdão do Supremo Tribunal de Justiça 1/2021 e os Decretos do Presidente da República 17/2021, 19/2021 e 20/2021. A tentativa fica `sem_dados`, com o erro «o portal devolveu o acto vazio (Id 0)», e à 3.ª o acto fica de lado.
-- **Endereços construídos.** Quando a página de resultados não traz a ligação de um acto (964 casos no índice), o scraper constrói o endereço com a regra das ligações do próprio portal, confirmada nas 11 003 ligações do índice: o tipo sem acentos e sem «do», «da», «de», «dos», «das» e «a», e do número só «N/AAAA». Com o resto do endereço errado, o portal manda para `/dr/error`, mesmo com o id certo.
+- **Endereços construídos.** Quando a página de resultados não traz a ligação de um acto (1 582 casos no índice: 964 de 2020 a 2026 e 618 de 2016 a 2019), o scraper constrói o endereço com a regra das ligações do próprio portal, confirmada nas 17 123 ligações que vieram da página (11 003 de 2020 a 2026 e 6 120 de 2016 a 2019): o tipo sem acentos e sem «do», «da», «de», «dos», «das» e «a», e do número só «N/AAAA». Com o resto do endereço errado, o portal manda para `/dr/error`, mesmo com o id certo.
 - **Estatísticas.** No fim de cada fase corre-se `ANALYZE`, para o SQLite escolher bem como fazer as consultas.
-- **Tempo.** Com a pausa de 20 s, cada acto leva cerca de 21,5 s: 650 actos levam cerca de 3 h 53 min. A recolha corre por noites, numa execução de `--maximo 650` de cada vez.
+- **Tempo.** Com a pausa de 20 s, cada acto leva cerca de 21,5 s: 650 actos levam cerca de 3 h 53 min. Com a pausa de 15 s, cada acto leva cerca de 16,4 s: 2 900 actos levaram 13 h 12 min, de 15 para 16 de Dezembro de 2026. A recolha corre por noites, com `--maximo` a limitar cada execução.
 
 </details>
 
@@ -197,12 +204,12 @@ ORDER BY ano, actos DESC;
 ```
 
 > [!IMPORTANT]
-> A base e a pasta `bruto/` não estão no repositório, porque são grandes: com os 11 963 actos de 2020 a 2026, a base tem 960 MiB e `bruto/` 1 182 MiB. Com os anos de 2006 a 2019, devem chegar a cerca de 6,6 a 8,1 GB no total. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada.
+> A base e a pasta `bruto/` não estão no repositório, porque são grandes: com os 14 875 actos recolhidos até 16 de Dezembro de 2026, a base tem 1 087 MiB e `bruto/` 1 356 MiB. Com os anos de 2006 a 2019, a estimativa é de cerca de 4,7 a 7,1 GB no total: faltam cerca de 3 800 actos de 2016 a 2019 e 16 000 a 22 000 de Julho de 2006 a 2015 (140 a 193 actos por mês), e cada acto ocupa, somando a base e `bruto/`, entre cerca de 107 KB, como em 2016–2019, e 188 KB, como em 2020–2026. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada.
 
 ## Boa conduta com o portal
 
-- ⏱️ Uma página a cada **20 s**, e 20 s também entre os passos de cada pesquisa. É uma precaução: na prova de conceito, o portal não bloqueou a recolha.
-- 🌙 A recolha corre por noites, em execuções de cerca de 4 h, e não vários dias seguidos.
+- ⏱️ Uma página a cada **20 s**, e 20 s também entre os passos de cada pesquisa: é o valor por omissão de `--pausa`. Desde 15 de Dezembro de 2026, a recolha de 2016 a 2019 corre com `--pausa 15`, uma página a cada **15 s**. É uma precaução: o portal não bloqueou a recolha, nem na prova de conceito nem nos 14 875 actos recolhidos até agora.
+- 🌙 A recolha corre sobretudo de noite, com `--maximo` a limitar cada execução. Durante a semana, a regra é cerca de 4 h por noite; algumas execuções, escolhidas uma a uma, foram mais longas, até cerca de 14 h.
 - 🪪 O scraper identifica-se com um User-Agent de investigação académica, com contacto.
 - 💾 As respostas ficam guardadas em bruto, para não ser preciso pedir o mesmo acto duas vezes.
 - Projecto académico, sem ligação à Imprensa Nacional-Casa da Moeda (INCM), que publica o Diário da República.
