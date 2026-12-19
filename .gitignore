@@ -23,3 +23,6 @@ claude.md
 
 # Script de backup da base e de bruto/ para outro disco: fica só nesta pasta.
 backup_dados.py
+
+# Prova de conceito do dashboard da apresentação: fica só nesta pasta.
+poc_dashboard/
