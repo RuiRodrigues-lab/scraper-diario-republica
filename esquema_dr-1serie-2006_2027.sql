@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS consultas (
 
 -- Uma linha por acto encontrado no índice, com os dados que a pesquisa devolveu. É a lista
 -- do que há para recolher. Os campos com o mesmo nome em actos vêm da página do próprio
--- acto: são esses que contam na análise, e se divergirem vale actos.
+-- acto: são esses que contam na análise, e se divergirem vale actos. A excepção é url_detalhe,
+-- que o scraper copia daqui para actos (é o endereço que ele abriu).
 CREATE TABLE IF NOT EXISTS indice (
     id_acto          INTEGER PRIMARY KEY,        -- id do acto no portal: o número no fim do endereço (ex. 1201465456)
     data_publicacao  TEXT    NOT NULL,           -- data de publicação segundo a pesquisa
@@ -108,7 +109,8 @@ CREATE TABLE IF NOT EXISTS actos (
     eli                  TEXT,                   -- endereço ELI (ex. https://data.dre.pt/eli/lei/65/2026/11/05/p/dre/pt/html)
     url_detalhe          TEXT    NOT NULL,       -- endereço completo da página do acto
     url_pdf              TEXT,                   -- URL_PDF
-    vigencia             TEXT,                   -- Vigencia; valores vistos: VIGENTE, VIGENCIA_CONDICIONADA, NULL
+    vigencia             TEXT,                   -- Vigencia; valores vistos: VIGENTE, NAO_VIGENTE,
+                                                 -- VIGENCIA_CONDICIONADA, CADUCADO, NULL
     portal_ue            INTEGER NOT NULL,       -- HasDireitoUniaoEuropeia: o portal associa o acto a direito da UE
     portal_ue_actos      TEXT,                   -- EliTransposeText: actos da UE associados, separados por «|»
     portal_modificacoes  INTEGER NOT NULL,       -- HasModificacao: há modificações registadas, sem dizer a direcção
@@ -162,7 +164,8 @@ END;
 -- Serve para retomar a recolha, espaçar as tentativas depois de falhas e medir tempos.
 --   com_texto  a página devolveu o acto com texto (há linha em actos)
 --   sem_texto  a página devolveu o acto sem texto (há linha em actos, com estado sem_texto)
---   sem_dados  a página abriu, mas o conteúdo do acto não chegou dentro do prazo
+--   sem_dados  a página abriu, mas uma das três respostas necessárias não chegou dentro do prazo ou
+--              veio sem dados, ou o conteúdo é de outro acto ou é o acto vazio (Id 0)
 --   erro_http  o portal respondeu com um erro HTTP (ver codigo_http)
 --   excepcao   outro erro (por exemplo, tempo esgotado ao abrir a página)
 -- Só com_texto e sem_texto põem o acto em actos; os outros resultados ficam por recolher.

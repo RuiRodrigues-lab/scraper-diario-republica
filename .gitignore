@@ -9,6 +9,9 @@
 *.sqlite-shm
 *.sqlite-journal
 
+# Reserva da base: o scraper cria este ficheiro vazio enquanto corre e apaga-o no fim.
+*.sqlite.em_uso
+
 # Respostas do portal guardadas em bruto pelo scraper (um ficheiro JSON por acto).
 # Também devem passar de 1 GB no fim da recolha.
 bruto/

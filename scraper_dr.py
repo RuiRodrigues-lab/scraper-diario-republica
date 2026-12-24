@@ -22,6 +22,8 @@ Fases (o primeiro argumento escolhe a fase):
            Os meses já pesquisados e os que ainda não acabaram ficam de fora.
            O primeiro e o último mês (--de e --ate) são obrigatórios: não há período por
            omissão, para nenhum mês ser indexado sem ter sido pedido.
+           Se a base não existir, é criada a partir do esquema. As outras fases precisam de
+           uma base que já exista: com um nome errado, param com erro.
   recolha  Abre cada acto do índice que ainda não está na tabela actos (vista
            v_actos_por_recolher) e grava o ficheiro em bruto e as linhas de actos, textos e
            tentativas. A ordem é aleatória, mas fixa: depende só do id do acto e da semente,
@@ -36,7 +38,13 @@ decidida pelo Rui; na prova de conceito o portal não bloqueou a recolha.
 Falhas: cada tentativa de abrir um acto fica na tabela tentativas. Depois de uma falha, a
 espera antes do acto seguinte cresce (1, 5, 15 e 60 minutos) e o browser é reaberto; a execução
 pára ao fim de 10 falhas seguidas. Um acto que falhou 3 vezes fica de lado e aparece no estado.
-No fim de cada fase corre-se ANALYZE, para o SQLite escolher bem como fazer as consultas.
+Se o Edge não abrir quando é reaberto, o programa espera (1, 5, 15 e 60 minutos) e tenta outra
+vez; só pára com erro à 5.ª tentativa. Se morrer só a página, e não o Edge, o programa fecha-o: o
+acto em curso falha e a recolha continua com um browser novo.
+Só pode haver uma execução de cada vez a fazer pedidos ao portal (índice, piloto ou recolha) para
+a mesma base: a segunda pára logo com erro.
+No fim do índice, do piloto e da recolha corre-se ANALYZE, para o SQLite escolher bem como fazer
+as consultas.
 
 Uso (com o ambiente virtual desta pasta):
     python scraper_dr.py indice --de 2020-01 --ate 2026-12
@@ -51,6 +59,7 @@ import base64
 import calendar
 import hashlib
 import json
+import msvcrt
 import os
 import re
 import sqlite3
@@ -89,6 +98,7 @@ MAX_TENTATIVAS_POR_ACTO = 3
 ESPERAS_APOS_FALHA_MIN = (1, 5, 15, 60)
 MAX_FALHAS_SEGUIDAS = 10
 REINICIAR_BROWSER_A_CADA = 500
+MAX_ABERTURAS_BROWSER = 5  # tentativas de reabrir o browser a meio de uma execução
 RESULTADOS_COM_ACTO = ("com_texto", "sem_texto")
 
 
@@ -127,10 +137,59 @@ def abrir_base(caminho: Path) -> sqlite3.Connection:
     return ligacao
 
 
+def reservar_execucao(base: Path):
+    """
+    Reserva a base para esta execução, para não haver duas a fazer pedidos ao portal ao mesmo tempo.
+
+    Duas recolhas ao mesmo tempo abrem os mesmos actos: a segunda reescrevia ficheiros em bruto já
+    gravados, e o SHA-256 da base deixava de lhes corresponder. O ficheiro <base>.em_uso fica
+    trancado pelo Windows enquanto o programa corre; se o programa morrer, o Windows solta-o.
+
+    Parâmetros:
+        base: ficheiro da base SQLite.
+
+    Retorno:
+        O ficheiro trancado, para entregar a libertar_execucao.
+
+    Termina o programa se outra execução já tiver a base reservada.
+    """
+    ficheiro = base.with_name(base.name + ".em_uso").open("a")
+    try:
+        msvcrt.locking(ficheiro.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        ficheiro.close()
+        raise SystemExit(f"Já há outra execução a usar a base {base}: só pode haver uma de cada vez.")
+    return ficheiro
+
+
+def libertar_execucao(ficheiro) -> None:
+    """
+    Solta a reserva da base e apaga o ficheiro .em_uso.
+
+    Parâmetros:
+        ficheiro: ficheiro devolvido por reservar_execucao.
+    """
+    ficheiro.close()
+    try:
+        os.remove(ficheiro.name)
+    except OSError:
+        pass  # outra execução está a tentar abri-lo: o ficheiro vazio não faz mal
+
+
 def actualizar_estatisticas(ligacao: sqlite3.Connection) -> None:
-    """Corre ANALYZE, para o SQLite escolher bem como fazer as consultas depois de muitas inserções."""
-    ligacao.execute("ANALYZE")
-    ligacao.commit()
+    """
+    Corre ANALYZE, para o SQLite escolher bem como fazer as consultas depois de muitas inserções.
+
+    Se a base estiver bloqueada por outro programa, avisa e segue: os dados já estão gravados.
+
+    Parâmetros:
+        ligacao: ligação à base.
+    """
+    try:
+        ligacao.execute("ANALYZE")
+        ligacao.commit()
+    except sqlite3.OperationalError as excepcao:
+        print(f"O ANALYZE não correu ({excepcao}); os dados estão gravados.", flush=True)
 
 
 def texto_ou_nulo(valor):
@@ -411,7 +470,7 @@ def pesquisar_com_particao(page, data_de: str, data_ate: str, limite: int, pausa
         meio = inicio + (fim - inicio) // 2
         pesquisar_com_particao(page, data_de, meio.isoformat(), limite, pausa, consultas)
         pesquisar_com_particao(page, (meio + timedelta(days=1)).isoformat(), data_ate, limite, pausa, consultas)
-    elif incompleto:
+    elif total is not None and total > len(resultados):
         print(f"  AVISO: {data_de} tem {total} actos e só chegaram {len(resultados)}", flush=True)
 
 
@@ -465,12 +524,30 @@ def construir_href(fonte: dict, id_texto: str) -> str:
     return f"/dr/detalhe/{tipo}/{numero + '-' if numero else ''}{id_texto}"
 
 
+def e_ligacao_de_resultado(ligacao: dict) -> bool:
+    """
+    Diz se uma ligação da página é a de um resultado, e não uma citação dentro de outro resultado.
+
+    O texto de um resultado traz o Diário («Lei n.º 65/2026 - Diário da República n.º 214/2026,
+    Série I de 2026-11-05»); o de uma citação traz só o acto («Lei n.º 65/2026»).
+
+    Parâmetros:
+        ligacao: ligação da página, com text e href.
+
+    Retorno:
+        True se for a ligação de um resultado.
+    """
+    return "Diário da República n.º" in (ligacao.get("text") or "")
+
+
 def compilar_indice(consultas: list) -> tuple:
     """
     Junta os resultados das consultas de um mês nas linhas da tabela indice.
 
-    Só se aceitam ligações da página cujo id vem nos resultados do servidor. Os resultados
-    sem ligação na página recebem um endereço construído a partir dos metadados.
+    Só se aceitam ligações da página cujo id vem nos resultados do servidor. Se um acto tiver
+    várias, vale a do próprio resultado; uma citação só serve para o endereço, e o título vem do
+    servidor. Os resultados sem ligação na página recebem um endereço construído a partir dos
+    metadados.
 
     Parâmetros:
         consultas: consultas feitas para o mês, com resultados e ligações.
@@ -491,7 +568,8 @@ def compilar_indice(consultas: list) -> tuple:
             href = ligacao.get("href") or ""
             id_texto = id_do_endereco(href)
             if id_texto in fontes:
-                if id_texto not in ligacoes_aceites:
+                aceite = ligacoes_aceites.get(id_texto)
+                if aceite is None or (e_ligacao_de_resultado(ligacao) and not e_ligacao_de_resultado(aceite)):
                     ligacoes_aceites[id_texto] = ligacao
             elif href:
                 ignoradas.add(href)
@@ -501,6 +579,8 @@ def compilar_indice(consultas: list) -> tuple:
         ligacao = ligacoes_aceites.get(id_texto)
         if ligacao is not None:
             href, titulo, construido = ligacao["href"], ligacao.get("text"), 0
+            if not e_ligacao_de_resultado(ligacao):
+                titulo = fonte.get("title") or titulo
         else:
             href, titulo, construido = construir_href(fonte, id_texto), fonte.get("title"), 1
         linhas.append({
@@ -632,6 +712,49 @@ def listar_por_recolher(ligacao: sqlite3.Connection) -> list:
     return lista
 
 
+def inteiro_positivo(texto: str) -> int:
+    """
+    Valida um número de actos ou de resultados (argumentos --maximo, --por-ano e --limite-resultados).
+
+    Parâmetros:
+        texto: número escrito pelo utilizador.
+
+    Retorno:
+        O número, se for um inteiro igual ou superior a 1.
+
+    Levanta argparse.ArgumentTypeError se não for: 0 ou um número negativo não são um limite.
+    """
+    try:
+        numero = int(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{texto!r} não é um número inteiro")
+    if numero < 1:
+        raise argparse.ArgumentTypeError(f"tem de ser 1 ou mais, e não {numero}")
+    return numero
+
+
+def pausa_valida(texto: str) -> float:
+    """
+    Valida a pausa entre páginas (argumento --pausa).
+
+    Parâmetros:
+        texto: segundos escritos pelo utilizador.
+
+    Retorno:
+        Os segundos, se forem um número igual ou superior a 0.
+
+    Levanta argparse.ArgumentTypeError se não forem: uma pausa negativa parava a recolha com um
+    erro logo a seguir ao primeiro acto.
+    """
+    try:
+        pausa = float(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{texto!r} não é um número")
+    if not 0 <= pausa < float("inf"):  # apanha também «nan»
+        raise argparse.ArgumentTypeError(f"tem de ser 0 ou mais segundos, e não {texto}")
+    return pausa
+
+
 def escolher_piloto(lista: list, por_ano: int) -> list:
     """
     Escolhe os primeiros actos de cada ano, pela ordem da lista.
@@ -658,14 +781,32 @@ def abrir_browser(playwright) -> tuple:
     """
     Abre o Microsoft Edge em modo headless, com o identificador do projecto.
 
+    Se o processo da página morrer e o Edge continuar vivo, algumas chamadas ao Playwright (as da
+    sessão CDP) ficavam à espera para sempre. Por isso, quando a página morre, fecha-se o browser:
+    a chamada em curso falha logo e a execução continua com um browser novo.
+
     Parâmetros:
         playwright: objecto devolvido por sync_playwright().
 
     Retorno:
         Tuplo (browser, página).
+
+    Levanta as excepções do Playwright. Se o Edge arrancar mas a página não abrir, fecha-o antes,
+    para não ficar um Edge esquecido aberto.
     """
     browser = playwright.chromium.launch(channel="msedge", headless=True)
-    page = browser.new_context(user_agent=USER_AGENT).new_page()
+    try:
+        page = browser.new_context(user_agent=USER_AGENT).new_page()
+    except Exception:
+        fechar_browser(browser)
+        raise
+
+    def fechar_ao_morrer(_pagina):
+        """Fecha o browser quando a página morre (chamada pelo Playwright)."""
+        print("A página do browser morreu: o browser é fechado.", flush=True)
+        fechar_browser(browser)
+
+    page.on("crash", fechar_ao_morrer)
     return browser, page
 
 
@@ -680,6 +821,34 @@ def fechar_browser(browser) -> None:
         browser.close()
     except Exception:
         pass  # um browser que já morreu não precisa de ser fechado
+
+
+def reabrir_browser(playwright) -> tuple:
+    """
+    Abre um browser novo a meio de uma execução e insiste se ele não arrancar.
+
+    Entre tentativas espera o mesmo que depois de uma falha (calcular_espera_s): um arranque
+    falhado do Edge, por exemplo durante uma actualização, não acaba com a execução.
+
+    Parâmetros:
+        playwright: objecto devolvido por sync_playwright().
+
+    Retorno:
+        Tuplo (browser, página).
+
+    Levanta a excepção da última tentativa se o browser não abrir em MAX_ABERTURAS_BROWSER vezes.
+    """
+    for abertura in range(1, MAX_ABERTURAS_BROWSER + 1):
+        try:
+            return abrir_browser(playwright)
+        except Exception as excepcao:
+            print(f"O browser não abriu (tentativa {abertura} de {MAX_ABERTURAS_BROWSER}): "
+                  f"{type(excepcao).__name__}: {excepcao}", flush=True)
+            if abertura == MAX_ABERTURAS_BROWSER:
+                raise
+        espera = calcular_espera_s(abertura)
+        print(f"Espera de {espera / 60:.0f} min antes de tentar abrir o browser outra vez.", flush=True)
+        time.sleep(espera)
 
 
 def tem_respostas_necessarias(respostas: list) -> bool:
@@ -833,8 +1002,8 @@ def classificar_captura(captura: dict, id_acto: int) -> dict:
     Decide o resultado de uma tentativa a partir das respostas capturadas.
 
     Resultados: com_texto, sem_texto, sem_dados (o portal devolveu o acto vazio, falta uma
-    resposta necessária, não é JSON, ou é de outro acto) e erro_http (a página ou uma resposta
-    necessária deu erro HTTP).
+    resposta necessária, não é JSON ou não traz dados, ou é de outro acto) e erro_http (a página ou
+    uma resposta necessária deu erro HTTP).
 
     Parâmetros:
         captura: resultado de capturar_acto.
@@ -858,9 +1027,13 @@ def classificar_captura(captura: dict, id_acto: int) -> dict:
         if resposta["estado_http"] >= 400:
             return {"resultado": "erro_http", "codigo_http": resposta["estado_http"], "erro": chave, "dados": None}
         try:
-            dados[chave] = json.loads(resposta["corpo"]).get("data") or {}
+            recebidos = json.loads(resposta["corpo"]).get("data")
         except (TypeError, ValueError, AttributeError):
-            em_falta.append(chave)
+            recebidos = None
+        if isinstance(recebidos, dict) and recebidos:
+            dados[chave] = recebidos
+        else:
+            em_falta.append(chave)  # um menu vazio, por exemplo, daria os indicadores todos a 0
 
     # O portal às vezes devolve o acto vazio (Id 0, data 1900-01-01) e manda a página para /dr/error,
     # que já não pede o menu lateral; foi o caso do Acórdão do STJ 1/2021 (id 164955309) a 11/12/2026.
@@ -933,8 +1106,8 @@ def gravar_bruto(pasta_base: Path, linha: dict, recolhido_em: str, respostas: li
     """
     Grava as respostas do portal sem alterações em bruto/AAAA/MM/<id_acto>.json.
 
-    O ficheiro é escrito primeiro com outro nome e só depois renomeado, para nunca ficar
-    um ficheiro a meio com o nome definitivo.
+    O ficheiro é escrito primeiro com outro nome, forçado para o disco (fsync) e só depois
+    renomeado, para nunca ficar um ficheiro a meio com o nome definitivo, nem com uma falha de luz.
 
     Parâmetros:
         pasta_base: pasta da base de dados (os caminhos em bruto são relativos a ela).
@@ -959,7 +1132,10 @@ def gravar_bruto(pasta_base: Path, linha: dict, recolhido_em: str, respostas: li
         ensure_ascii=False,
     ).encode("utf-8")
     temporario = caminho.with_name(caminho.name + ".tmp")
-    temporario.write_bytes(conteudo)
+    with temporario.open("wb") as ficheiro:
+        ficheiro.write(conteudo)
+        ficheiro.flush()
+        os.fsync(ficheiro.fileno())
     os.replace(temporario, caminho)
     return caminho_relativo, hashlib.sha256(conteudo).hexdigest()
 
@@ -978,6 +1154,24 @@ def registar_tentativa(ligacao: sqlite3.Connection, tentativa: dict) -> None:
                VALUES (:id_acto, :inicio, :duracao_s, :resultado, :codigo_http, :erro)""",
             tentativa,
         )
+
+
+def registar_falha(ligacao: sqlite3.Connection, tentativa: dict) -> None:
+    """
+    Regista uma tentativa falhada, sem parar a execução se a base não a deixar gravar.
+
+    Se outro programa tiver a base bloqueada (por exemplo, uma alteração por gravar no DBeaver), a
+    tentativa fica só no ecrã: a recolha espera, como depois de qualquer falha, e continua.
+
+    Parâmetros:
+        ligacao: ligação à base.
+        tentativa: tentativa falhada, como em registar_tentativa.
+    """
+    try:
+        registar_tentativa(ligacao, tentativa)
+    except sqlite3.Error as excepcao:
+        print(f"A tentativa do acto {tentativa['id_acto']} não ficou na base "
+              f"({type(excepcao).__name__}: {excepcao}). O erro era: {tentativa['erro']}", flush=True)
 
 
 def gravar_acto(ligacao: sqlite3.Connection, linha: dict, texto, texto_html, tentativa: dict) -> None:
@@ -1035,7 +1229,7 @@ def processar_acto(ligacao: sqlite3.Connection, page, item: dict, pasta_base: Pa
     except Exception as excepcao:
         tentativa["duracao_s"] = round(time.perf_counter() - relogio, 3)
         tentativa["erro"] = f"{type(excepcao).__name__}: {excepcao}"[:1000]
-        registar_tentativa(ligacao, tentativa)
+        registar_falha(ligacao, tentativa)
         return "excepcao"
 
     classificacao = classificar_captura(captura, item["id_acto"])
@@ -1044,7 +1238,7 @@ def processar_acto(ligacao: sqlite3.Connection, page, item: dict, pasta_base: Pa
     tentativa["codigo_http"] = classificacao["codigo_http"]
     tentativa["erro"] = classificacao["erro"]
     if classificacao["resultado"] not in RESULTADOS_COM_ACTO:
-        registar_tentativa(ligacao, tentativa)
+        registar_falha(ligacao, tentativa)
         return classificacao["resultado"]
 
     try:
@@ -1054,7 +1248,7 @@ def processar_acto(ligacao: sqlite3.Connection, page, item: dict, pasta_base: Pa
     except (ValueError, OSError, sqlite3.Error) as excepcao:
         tentativa["resultado"] = "excepcao"
         tentativa["erro"] = f"{type(excepcao).__name__}: {excepcao}"[:1000]
-        registar_tentativa(ligacao, tentativa)
+        registar_falha(ligacao, tentativa)
         return "excepcao"
     return classificacao["resultado"]
 
@@ -1099,7 +1293,7 @@ def recolher_lista(ligacao: sqlite3.Connection, lista: list, pasta_base: Path, p
         for posicao, item in enumerate(lista, 1):
             if posicao > 1 and (posicao - 1) % REINICIAR_BROWSER_A_CADA == 0:
                 fechar_browser(browser)
-                browser, page = abrir_browser(playwright)
+                browser, page = reabrir_browser(playwright)
 
             resultado = processar_acto(ligacao, page, item, pasta_base)
             contagem[resultado] += 1
@@ -1116,11 +1310,13 @@ def recolher_lista(ligacao: sqlite3.Connection, lista: list, pasta_base: Path, p
                     print(f"{falhas_seguidas} falhas seguidas: a recolha pára aqui. "
                           "Ver a tabela tentativas antes de voltar a correr.", flush=True)
                     break
+                if posicao == len(lista):
+                    break  # era o último acto: não há nada que justifique esperar e reabrir o browser
                 espera = calcular_espera_s(falhas_seguidas)
                 print(f"Espera de {espera / 60:.0f} min e browser reaberto antes do acto seguinte.", flush=True)
                 fechar_browser(browser)
                 time.sleep(espera)
-                browser, page = abrir_browser(playwright)
+                browser, page = reabrir_browser(playwright)
 
             if posicao < len(lista):
                 time.sleep(pausa)
@@ -1202,13 +1398,15 @@ def correr_indice(argumentos) -> None:
                         if meses_falhados >= MAX_MESES_FALHADOS_SEGUIDOS:
                             print(f"{meses_falhados} meses falhados seguidos: o índice pára aqui.", flush=True)
                             break
+                        if (data_de, data_ate) == pendentes[-1]:
+                            break  # era o último mês: não há nada que justifique esperar
                         # Como na recolha: dar tempo ao portal e recomeçar com um browser novo.
                         espera = calcular_espera_s(meses_falhados)
                         print(f"  Espera de {espera / 60:.0f} min e browser reaberto antes do mês seguinte.",
                               flush=True)
                         fechar_browser(browser)
                         time.sleep(espera)
-                        browser, page = abrir_browser(playwright)
+                        browser, page = reabrir_browser(playwright)
             except KeyboardInterrupt:
                 print("Índice interrompido pelo utilizador; os meses completos ficam gravados.", flush=True)
             finally:
@@ -1224,7 +1422,7 @@ def correr_recolha(argumentos) -> None:
     lista = listar_por_recolher(ligacao)
     if argumentos.fase == "piloto":
         lista = escolher_piloto(lista, argumentos.por_ano)
-    if argumentos.maximo:
+    if argumentos.maximo is not None:
         lista = lista[: argumentos.maximo]
     horas = len(lista) * (argumentos.pausa + 1.1) / 3600
     print(f"{len(lista)} actos a abrir nesta execução (cerca de {horas:.1f} h com a pausa de "
@@ -1247,29 +1445,39 @@ def main():
     analisador.add_argument("fase", choices=["indice", "recolha", "piloto", "estado"], help="fase a correr")
     analisador.add_argument("--base", type=Path, default=BASE_POR_OMISSAO,
                             help="ficheiro da base (omisso: dr-1serie-2006_2027.sqlite nesta pasta)")
-    analisador.add_argument("--pausa", type=float, default=PAUSA_ENTRE_PAGINAS_S,
+    analisador.add_argument("--pausa", type=pausa_valida, default=PAUSA_ENTRE_PAGINAS_S,
                             help="segundos de pausa entre páginas do portal (omisso: 20, por precaução)")
     analisador.add_argument("--de", type=mes_valido, default=None,
                             help="índice (obrigatório): primeiro mês, AAAA-MM")
     analisador.add_argument("--ate", type=mes_valido, default=None,
                             help="índice (obrigatório): último mês, AAAA-MM")
-    analisador.add_argument("--limite-resultados", type=int, default=RESULTADOS_POR_PAGINA,
+    analisador.add_argument("--limite-resultados", type=inteiro_positivo, default=RESULTADOS_POR_PAGINA,
                             help="índice: resultados máximos por consulta; acima disto o intervalo é partido")
-    analisador.add_argument("--maximo", type=int, default=None, help="recolha: máximo de actos a abrir nesta execução")
-    analisador.add_argument("--por-ano", type=int, default=3, help="piloto: actos de cada ano")
+    analisador.add_argument("--maximo", type=inteiro_positivo, default=None,
+                            help="recolha: máximo de actos a abrir nesta execução, 1 ou mais (omisso: sem limite)")
+    analisador.add_argument("--por-ano", type=inteiro_positivo, default=3, help="piloto: actos de cada ano")
     argumentos = analisador.parse_args()
     if argumentos.fase == "indice" and (argumentos.de is None or argumentos.ate is None):
         # Antes de abrir a base: sem período, o índice não corre.
         analisador.error("o índice precisa de --de e --ate (por exemplo --de 2016-01 --ate 2019-12)")
+    if argumentos.fase != "indice" and not argumentos.base.exists():
+        # Só o índice cria a base: nas outras fases, um nome errado criava uma base vazia.
+        analisador.error(f"a base {argumentos.base} não existe (só a fase indice cria uma base nova)")
 
-    if argumentos.fase == "indice":
-        correr_indice(argumentos)
-    elif argumentos.fase in ("recolha", "piloto"):
-        correr_recolha(argumentos)
-    else:
+    if argumentos.fase == "estado":
         ligacao = abrir_base(argumentos.base)
         mostrar_estado(ligacao)
         ligacao.close()
+        return
+
+    reserva = reservar_execucao(argumentos.base)
+    try:
+        if argumentos.fase == "indice":
+            correr_indice(argumentos)
+        else:
+            correr_recolha(argumentos)
+    finally:
+        libertar_execucao(reserva)
 
 
 if __name__ == "__main__":

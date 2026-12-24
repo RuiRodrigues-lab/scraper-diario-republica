@@ -51,11 +51,15 @@ def momento_valido(texto: str) -> str:
     Retorno:
         O mesmo texto, se for válido.
 
-    Levanta argparse.ArgumentTypeError se o formato estiver errado.
+    Levanta argparse.ArgumentTypeError se o formato estiver errado. O strptime aceita também
+    «9:00:00» e «2026-12-9», mas a base compara as datas como texto: sem os zeros, contava mal.
     """
+    formato = "%Y-%m-%d %H:%M:%S"
     try:
-        datetime.strptime(texto, "%Y-%m-%d %H:%M:%S")
+        certo = datetime.strptime(texto, formato).strftime(formato) == texto
     except ValueError:
+        certo = False
+    if not certo:
         raise argparse.ArgumentTypeError(f"«{texto}» não está no formato AAAA-MM-DD HH:MM:SS")
     return texto
 
