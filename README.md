@@ -63,7 +63,7 @@ O portal [diariodarepublica.pt](https://diariodarepublica.pt) é uma aplicação
 
 ## Estado do projecto
 
-Ponto da situação a 24 de Dezembro de 2026:
+Ponto da situação a 25 de Dezembro de 2026:
 
 - [x] Esquema da base: 18 tabelas, 16 índices, 4 vistas e 3 gatilhos
 - [x] Scraper escrito e testado sem pedidos ao portal, com respostas simuladas a partir da prova de conceito
@@ -79,27 +79,27 @@ Ponto da situação a 24 de Dezembro de 2026:
 - [x] Recolha de 2012 a 2015: 6 726 actos, todos com texto
 - [x] Índice de 2008 a 2011, o terceiro grupo: 48 meses e 9 956 actos
 - [x] Piloto de 2008 a 2011: 12 actos, todos com texto; campos e endereços construídos verificados, sem problemas
-- [ ] Recolha de 2008 a 2011: 9 060 de 9 956 actos, todos com texto (em curso)
+- [x] Recolha de 2008 a 2011: 9 956 actos, todos com texto
 - [x] Índice de Julho de 2006 a 2007, o quarto e último grupo: 18 meses e 5 003 actos
 - [x] Piloto de 2006 a 2011, com 3 actos de cada ano: 18 actos, todos com texto; campos e endereços construídos verificados, sem problemas
-- [ ] Recolha de Julho de 2006 a 2007: 3 897 de 5 003 actos, todos com texto (em curso)
-- [ ] Índice e recolha de Dezembro de 2026, depois do alargamento a Julho de 2006
+- [x] Recolha de Julho de 2006 a 2007: 5 003 actos, todos com texto
+- [ ] Índice e recolha de Dezembro de 2026, quando o mês estiver completo
 - [ ] Segmentação a partir da base
 - [ ] Anotação com LLMs e classificador clássico
 
-De 2012 a Novembro de 2026, todos os actos do índice estão recolhidos. Os últimos 5 entraram a 24 de Dezembro de 2026:
+De Julho de 2006 a Novembro de 2026, todos os actos do índice estão recolhidos. Cinco precisaram de ser tratados à parte e entraram a 24 de Dezembro de 2026:
 
 - o Acórdão do Supremo Tribunal de Justiça 1/2021 e os Decretos do Presidente da República 17/2021, 19/2021 e 20/2021, que o portal devolvia vazios (Id 0) e que entretanto passaram a abrir;
 - o Decreto-Lei 167-E/2013, que a pesquisa do portal não devolveu. Foi encontrado ao comparar os actos recolhidos com o sitemap do portal e juntado à mão ao índice.
 
 | Ano | Actos no índice | Recolhidos |
 |---|---:|---:|
-| 2006 (desde Julho) | 1 509 | 1 186 |
-| 2007 | 3 494 | 2 711 |
-| 2008 | 3 103 | 2 814 |
-| 2009 | 2 819 | 2 565 |
-| 2010 | 2 606 | 2 378 |
-| 2011 | 1 428 | 1 303 |
+| 2006 (desde Julho) | 1 509 | 1 509 |
+| 2007 | 3 494 | 3 494 |
+| 2008 | 3 103 | 3 103 |
+| 2009 | 2 819 | 2 819 |
+| 2010 | 2 606 | 2 606 |
+| 2011 | 1 428 | 1 428 |
 | 2012 | 1 928 | 1 928 |
 | 2013 | 1 607 | 1 607 |
 | 2014 | 1 370 | 1 370 |
@@ -115,7 +115,7 @@ De 2012 a Novembro de 2026, todos os actos do índice estão recolhidos. Os últ
 | 2024 | 1 550 | 1 550 |
 | 2025 | 1 690 | 1 690 |
 | 2026 (até Novembro) | 2 145 | 2 145 |
-| **Total** | **40 390** | **38 388** |
+| **Total** | **40 390** | **40 390** |
 
 ## Estrutura do repositório
 
@@ -188,7 +188,7 @@ Se a base não existir, a fase `indice` cria-a a partir do esquema. As outras fa
 - **Actos que o portal não abre.** O portal pode devolver um acto vazio (Id 0) e mandar a página para `/dr/error`. Aconteceu com 4 actos de 2021: o Acórdão do Supremo Tribunal de Justiça 1/2021 e os Decretos do Presidente da República 17/2021, 19/2021 e 20/2021. A tentativa fica `sem_dados`, com o erro «o portal devolveu o acto vazio (Id 0)», e à 3.ª o acto fica de lado. Pode ser passageiro: a 24 de Dezembro de 2026 os 4 já abriam e foram recolhidos. Uma resposta necessária que chegue sem dados também conta como `sem_dados`, e o acto não é gravado.
 - **Endereços construídos.** Quando a página de resultados não traz a ligação de um acto (3 260 casos no índice: 964 de 2020 a 2026, 618 de 2016 a 2019, 780 de 2012 a 2015, 631 de 2008 a 2011 e 267 de Julho de 2006 a 2007), o scraper constrói o endereço com a regra das ligações do próprio portal, confirmada nas 37 129 ligações que vieram da página (11 003 de 2020 a 2026, 6 120 de 2016 a 2019, 5 945 de 2012 a 2015, 9 325 de 2008 a 2011 e 4 736 de Julho de 2006 a 2007): o tipo sem acentos e sem «do», «da», «de», «dos», «das» e «a», e do número só «N/AAAA». Com o resto do endereço errado, o portal manda para `/dr/error`, mesmo com o id certo.
 - **Estatísticas.** No fim do índice, do piloto e da recolha corre-se `ANALYZE`, para o SQLite escolher bem como fazer as consultas. Se a base estiver bloqueada, o scraper avisa e segue.
-- **Tempo.** Com a pausa de 20 s, cada acto leva cerca de 21,5 s: 650 actos levam cerca de 3 h 53 min. Com a pausa de 15 s, cada acto leva cerca de 16,4 s: 6 726 actos de 2016 a 2019 levaram 30 h 36 min, em três noites seguidas, de 15 a 18 de Dezembro de 2026 (2 900, 2 000 e 1 826 actos), e 6 713 actos de 2012 a 2015 levaram 30 h 33 min, em duas execuções, de 18 a 20 de Dezembro (3 000 e 3 713 actos), e 9 036 actos de 2008 a 2011 levaram, até agora, 41 h 12 min, em três execuções, de 20 a 23 de Dezembro (3 899 actos, numa execução interrompida por um reinício do PC e retomada, 2 600 e 2 537). De Julho de 2006 a 2007, 3 891 actos levaram, até agora, 17 h 41 min, em duas execuções, a 23 e 24 de Dezembro (3 233 e 658). A recolha corre sobretudo por noites, com `--maximo` a limitar cada execução.
+- **Tempo.** Com a pausa de 20 s, cada acto leva cerca de 21,5 s: 650 actos levam cerca de 3 h 53 min. Com a pausa de 15 s, cada acto leva cerca de 16,4 s: 6 726 actos de 2016 a 2019 levaram 30 h 36 min, em três noites seguidas, de 15 a 18 de Dezembro de 2026 (2 900, 2 000 e 1 826 actos), e 6 713 actos de 2012 a 2015 levaram 30 h 33 min, em duas execuções, de 18 a 20 de Dezembro (3 000 e 3 713 actos), e 9 036 actos de 2008 a 2011 levaram 41 h 12 min, em três execuções, de 20 a 23 de Dezembro (3 899 actos, numa execução interrompida por um reinício do PC e retomada, 2 600 e 2 537). De Julho de 2006 a 2007, 3 891 actos levaram 17 h 41 min, em duas execuções, a 23 e 24 de Dezembro (3 233 e 658). Os últimos 2 002, dos dois grupos, levaram 9 h 7 min, a 25 de Dezembro. A recolha corre sobretudo por noites, com `--maximo` a limitar cada execução.
 
 </details>
 
@@ -226,12 +226,12 @@ ORDER BY ano, actos DESC;
 ```
 
 > [!IMPORTANT]
-> A base e a pasta `bruto/` não estão no repositório, porque são grandes: com os 38 388 actos recolhidos até 24 de Dezembro de 2026, a base tem 1 987 MiB e `bruto/` 2 630 MiB. Com os anos de 2006 a 2011, a estimativa é de cerca de 5,0 GB no total, somando a base e `bruto/`: faltam 896 actos de 2008 a 2011, a cerca de 82 KB por acto, e 1 106 de Julho de 2006 a 2007, a cerca de 80 KB por acto, como os já recolhidos desses anos, todos já no índice. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada. No destino não pode ficar um `-wal` de uma cópia anterior: o SQLite juntava-o à base nova e estragava-a.
+> A base e a pasta `bruto/` não estão no repositório, porque são grandes: com os 40 390 actos, a base tem 2 043 MiB e `bruto/` 2 717 MiB, cerca de 5,0 GB no total. Recriam-se correndo o scraper. Para copiar a base, copiam-se sempre os três ficheiros juntos (`.sqlite`, `-wal` e `-shm`), com a base fechada. No destino não pode ficar um `-wal` de uma cópia anterior: o SQLite juntava-o à base nova e estragava-a.
 
 ## Boa conduta com o portal
 
-- ⏱️ Uma página a cada **20 s**, e 20 s também entre os passos de cada pesquisa: é o valor por omissão de `--pausa`. De 15 a 24 de Dezembro de 2026, a recolha de 2006 a 2019 correu com `--pausa 15`, uma página a cada **15 s**. É uma precaução: o portal não bloqueou a recolha, nem na prova de conceito nem nos 38 388 actos recolhidos até agora.
-- 🌙 A recolha corre sobretudo de noite, com `--maximo` a limitar cada execução. Durante a semana, a regra é cerca de 4 h por noite; algumas execuções, escolhidas uma a uma, foram mais longas, até cerca de 15 h. A de sábado, 19 de Dezembro, correu de dia e de noite, cerca de 17 h seguidas, e a de domingo, 20 de Dezembro, cerca de 18 h, com uma paragem de 23 min por causa de um reinício do PC. Na semana do Natal, de 21 a 25 de Dezembro, a recolha corre das 18h às 6h, cerca de 12 h por noite; a de 23 de Dezembro começou mais cedo, às 16h07, e acabou às 6h49, e a 24 houve mais uma de dia, das 9h16 às 12h15.
+- ⏱️ Uma página a cada **20 s**, e 20 s também entre os passos de cada pesquisa: é o valor por omissão de `--pausa`. De 15 a 25 de Dezembro de 2026, a recolha de 2006 a 2019 correu com `--pausa 15`, uma página a cada **15 s**. É uma precaução: o portal não bloqueou a recolha, nem na prova de conceito nem nos 40 390 actos recolhidos.
+- 🌙 A recolha corre sobretudo de noite, com `--maximo` a limitar cada execução. Durante a semana, a regra é cerca de 4 h por noite; algumas execuções, escolhidas uma a uma, foram mais longas, até cerca de 15 h. A de sábado, 19 de Dezembro, correu de dia e de noite, cerca de 17 h seguidas, e a de domingo, 20 de Dezembro, cerca de 18 h, com uma paragem de 23 min por causa de um reinício do PC. Na semana do Natal, de 21 a 25 de Dezembro, a recolha corre das 18h às 6h, cerca de 12 h por noite; a de 23 de Dezembro começou mais cedo, às 16h07, e acabou às 6h49, e a 24 houve mais uma de dia, das 9h16 às 12h15. A última, a 25, correu das 0h50 às 9h57.
 - 🪪 O scraper identifica-se com um User-Agent de investigação académica, com contacto.
 - 💾 As respostas ficam guardadas em bruto, para não ser preciso pedir o mesmo acto duas vezes.
 - Projecto académico, sem ligação à Imprensa Nacional-Casa da Moeda (INCM), que publica o Diário da República.

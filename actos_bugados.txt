@@ -1,7 +1,36 @@
-﻿titulo;id_acto;problema;url
-Acórdão do Supremo Tribunal de Justiça n.º 1/2015, de 27 de Janeiro;66348204;a página não tem o texto do acórdão, só «(ver documento original)»;https://diariodarepublica.pt/dr/detalhe/acordao-supremo-tribunal-justica/1-2015-66348204
-Resolução do Conselho de Ministros n.º 83-C/2015, de 1 de Outubro;70433355;o texto completo aparece duas vezes seguidas na mesma página;https://diariodarepublica.pt/dr/detalhe/resolucao-conselho-ministros/83-c-2015-70433355
-Acórdão do Supremo Tribunal de Justiça n.º 9/2024, de 9 de Julho;871292367;no meio do texto está o caminho de um ficheiro interno (\\justica.local\dfs\STJ\FileServer\…), com os acentos estragados;https://diariodarepublica.pt/dr/detalhe/acordao-supremo-tribunal-justica/9-2024-871292367
-Decreto do Presidente da República n.º 58/2013, de 8 de Maio;260887;"o título e o endereço ainda dizem 58/2013, mas o número foi rectificado para 55/2013 pela Declaração de Retificação n.º 26/2013, de 14 de Maio; falta corrigir o título";https://diariodarepublica.pt/dr/detalhe/decreto-presidente-republica/58-2013-260887
-Decreto do Presidente da República n.º 128-A/2024, de 20 de Dezembro;900967167;"número igual ao de outro decreto, de 23 de Dezembro; confirmar o número certo";https://diariodarepublica.pt/dr/detalhe/decreto-presidente-republica/128-a-2024-900967167
-Decreto do Presidente da República n.º 128-A/2024, de 23 de Dezembro;901183510;"número igual ao de outro decreto, de 20 de Dezembro; confirmar o número certo";https://diariodarepublica.pt/dr/detalhe/decreto-presidente-republica/128-a-2024-901183510
+﻿Erros do portal enviados ao Diário da República a 25 de Dezembro de 2026
+
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| N. | Acto                               | Id no portal | Erro na página                       | No PDF                     |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| 1  | Acórdão do Supremo Tribunal de     | 66348204     | Tem o sumário, mas não o texto do    | Tem o acórdão completo     |
+|    | Justiça n.º 1/2015, de 27 de       |              | acórdão: só o título e a ligação     | (582 a 597), em imagem     |
+|    | Janeiro                            |              | «(ver documento original)» para o    | digitalizada               |
+|    |                                    |              | PDF                                  |                            |
+|    +------------------------------------+--------------+--------------------------------------+----------------------------+
+|    | Link: https://diariodarepublica.pt/dr/detalhe/acordao-supremo-tribunal-justica/1-2015-66348204                        |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| 2  | Resolução do Conselho de Ministros | 70433355     | Todo o texto aparece duas vezes      | Está uma só vez, com o     |
+|    | n.º 83-C/2015, de 1 de Outubro     |              | seguidas. Na primeira cópia, o       | título «Fiscalização do    |
+|    |                                    |              | título do capítulo XVI está errado   | cumprimento…»              |
+|    |                                    |              | («Garantias do cumprimento…» em vez  |                            |
+|    |                                    |              | de «Fiscalização do cumprimento…»)   |                            |
+|    +------------------------------------+--------------+--------------------------------------+----------------------------+
+|    | Link: https://diariodarepublica.pt/dr/detalhe/resolucao-conselho-ministros/83-c-2015-70433355                         |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| 3  | Resolução do Conselho de Ministros | 222583135    | Nenhuma das 109 imagens do diploma   | As imagens e as tabelas    |
+|    | n.º 123/2023, de 10 de Outubro     |              | abre, incluindo as Tabelas 1 a 6: os | estão lá                   |
+|    |                                    |              | endereços apontam para um disco      |                            |
+|    |                                    |              | interno (I:\ORIGINAIS\DR 1ª Série\…) |                            |
+|    +------------------------------------+--------------+--------------------------------------+----------------------------+
+|    | Link: https://diariodarepublica.pt/dr/detalhe/resolucao-conselho-ministros/123-2023-222583135                         |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| 4  | Acórdão do Tribunal Constitucional | 70762422     | Falta, no topo da página, a nota com | Também diz 949/2015,       |
+|    | n.º 949/2015, de 22 de Outubro     |              | o número novo, 494/2015 (Declaração  | porque é a publicação      |
+|    |                                    |              | de Retificação n.º 47-A/2015). Só    | original                   |
+|    |                                    |              | aparece em «Análise Jurídica >       |                            |
+|    |                                    |              | Retificações». No Decreto-Lei n.º    |                            |
+|    |                                    |              | 50-A/2007, a nota está no topo       |                            |
+|    +------------------------------------+--------------+--------------------------------------+----------------------------+
+|    | Link: https://diariodarepublica.pt/dr/detalhe/acordao-tribunal-constitucional/949-2015-70762422                       |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
