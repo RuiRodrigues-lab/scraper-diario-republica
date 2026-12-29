@@ -1,4 +1,7 @@
-﻿Erros do portal enviados ao Diário da República a 25 de Dezembro de 2026
+﻿Erros do portal enviados ao Diário da República
+
+N.os 1 a 4: enviados a 25 de Dezembro de 2026.
+N.os 5 a 8: enviados antes, em dia por indicar. A 23 de Dezembro de 2026 já abriam no portal.
 
 +----+------------------------------------+--------------+--------------------------------------+----------------------------+
 | N. | Acto                               | Id no portal | Erro na página                       | No PDF                     |
@@ -33,4 +36,36 @@
 |    |                                    |              | 50-A/2007, a nota está no topo       |                            |
 |    +------------------------------------+--------------+--------------------------------------+----------------------------+
 |    | Link: https://diariodarepublica.pt/dr/detalhe/acordao-tribunal-constitucional/949-2015-70762422                       |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| 5  | Decreto do Presidente da República | 158052097    | A página abria vazia: o portal       | Não foi visto              |
+|    | n.º 17/2021, de 22 de Fevereiro    |              | devolvia o acto sem texto, três      |                            |
+|    |                                    |              | vezes a 13 de Dezembro. A 23 de      |                            |
+|    |                                    |              | Dezembro já abria, com o texto       |                            |
+|    |                                    |              | completo                             |                            |
+|    +------------------------------------+--------------+--------------------------------------+----------------------------+
+|    | Link: https://diariodarepublica.pt/dr/detalhe/decreto-presidente-republica/17-2021-158052097                          |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| 6  | Decreto do Presidente da República | 158146136    | A página abria vazia: o portal       | Não foi visto              |
+|    | n.º 19/2021, de 23 de Fevereiro    |              | devolvia o acto sem texto, três      |                            |
+|    |                                    |              | vezes a 13 de Dezembro. A 23 de      |                            |
+|    |                                    |              | Dezembro já abria, com o texto       |                            |
+|    |                                    |              | completo                             |                            |
+|    +------------------------------------+--------------+--------------------------------------+----------------------------+
+|    | Link: https://diariodarepublica.pt/dr/detalhe/decreto-presidente-republica/19-2021-158146136                          |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| 7  | Decreto do Presidente da República | 158146137    | A página abria vazia: o portal       | Não foi visto              |
+|    | n.º 20/2021, de 23 de Fevereiro    |              | devolvia o acto sem texto, três      |                            |
+|    |                                    |              | vezes a 13 de Dezembro. A 23 de      |                            |
+|    |                                    |              | Dezembro já abria, com o texto       |                            |
+|    |                                    |              | completo                             |                            |
+|    +------------------------------------+--------------+--------------------------------------+----------------------------+
+|    | Link: https://diariodarepublica.pt/dr/detalhe/decreto-presidente-republica/20-2021-158146137                          |
++----+------------------------------------+--------------+--------------------------------------+----------------------------+
+| 8  | Acórdão do Supremo Tribunal de     | 164955309    | A página abria vazia: o portal       | Não foi visto              |
+|    | Justiça n.º 1/2021, de 11 de Junho |              | devolvia o acto sem texto, três      |                            |
+|    |                                    |              | vezes até 11 de Dezembro. A 23 de    |                            |
+|    |                                    |              | Dezembro já abria, com o texto       |                            |
+|    |                                    |              | completo                             |                            |
+|    +------------------------------------+--------------+--------------------------------------+----------------------------+
+|    | Link: https://diariodarepublica.pt/dr/detalhe/acordao-supremo-tribunal-justica/1-2021-164955309                       |
 +----+------------------------------------+--------------+--------------------------------------+----------------------------+
